@@ -1,0 +1,15 @@
+services:
+  hair-studio:
+    build: .
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # These win over .env: inside a container, 127.0.0.1 could not be reached from outside it.
+      HOST: 0.0.0.0
+      PORT: "3032"
+      DATA_DIR: /app/data
+    ports:
+      - "3032:3032"
+    volumes:
+      - ./data:/app/data
