@@ -49,7 +49,7 @@ test('the consultation and the notes speak the language of the group', () => {
   assert.match(auto, /decide whether women's salon cuts/); assert.ok(auto.includes('"style_group":"mens | womens"')); assert.match(mens, /senior men's barber and stylist/); assert.ok(mens.includes('"style_group":"mens"')); assert.doesNotMatch(mens, /collarbone/);
   assert.match(womens, /senior women's salon stylist/); assert.ok(womens.includes('"style_group":"womens"')); assert.match(womens, /Never use clipper guard numbers or fades/); assert.doesNotMatch(womens, /barber|taper/); assert.match(analyzePrompt(true), /two photos of the same person/);
   const n = (styleGroup) => barberPrompt({ styleName: 'x', prompt: 'y', hasSide: true, styleGroup }), keys = (s) => Object.keys(JSON.parse(s.slice(s.lastIndexOf('\n{') + 1)));
-  assert.match(n('womens'), /experienced women's hairstylist/); assert.doesNotMatch(n('womens').replace('barber_script', ''), /barber/); assert.doesNotMatch(n('womens'), HIM); assert.match(n('mens'), /an experienced barber/); assert.doesNotMatch(n('mens'), HIM); assert.deepEqual(keys(n('mens')), keys(n('womens'))); assert.deepEqual(keys(n('mens')), Object.keys(BARBER));
+  assert.match(n('womens'), /experienced women's hairstylist/); assert.doesNotMatch(n('womens').replace('barber_script', ''), /barber/); assert.doesNotMatch(n('womens'), HIM); assert.match(n('mens'), /an experienced barber/); assert.doesNotMatch(n('mens'), HIM); assert.deepEqual(keys(n('mens')), keys(n('womens'))); assert.deepEqual(keys(n('mens')), [...Object.keys(BARBER), 'color_formula', 'color_swatches']);
 });
 test('answers: fences and chatter go, anything incomplete is refused', () => {
   const a = readAnalysis(`Sure!\n\`\`\`json\n${JSON.stringify(ANALYSIS)}\n\`\`\``);

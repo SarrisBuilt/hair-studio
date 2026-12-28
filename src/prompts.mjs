@@ -101,6 +101,13 @@ Answer with one JSON object and nothing else: no markdown, no comments. The shap
 "recommendations":[{"id":"short-slug","name":"","category":"recommended | wildcard","length_group":"short | medium | long","pitch":"under 12 words","why_it_fits":"one or two sentences tied to what you see","prompt":"${c.pick}"}]}`;
 }
 
+/** Words that mean the hair is meant to come out another color. */
+const COLOR_WORDS = /\b(colou?r(?:ed|ing)?|highlight(?:s|ed)?|lowlights?|babylights?|balayage|ombr[eé]|sombre|gloss|bleach(?:ed)?|platinum|copper|auburn|blond(?:e|er)?|brunette|redhead|ginger|espresso|honey|caramel|ash|silver|gr[ea]y|salt(?:\s*&\s*|[\s-]+and[\s-]+|[\s-]*)pepper|tint(?:ed)?|dye(?:d)?|tone|toner|root\s*(?:smudge|shadow)|lighter|darker)(?!\w)/i;
+/** "Keep my natural color", "no color change", "natural hair color": color is named, and it stays. */
+const COLOR_KEPT = /\b(?:(?:keep(?:ing)?|leave|leaving|no|not|without|don['’]?t|never)\s+(?:(?:change|changing|touch|touching|alter|altering|the|my|their|your|any|all|hair|natural|same|current|existing|own)\s+)*|(?:natural|same|current|existing|own)\s+(?:hair\s+)?)(?:colou?r|gr[ea]y|blonde?|tone)\b/gi;
+/** Whether a cut comes with a color change, from its options and from the words it was asked for with. */
+export const hasColorChange = ({ options, prompt, tweak } = {}) => !!options?.allowColor || [prompt, tweak].some((s) => COLOR_WORDS.test(String(s ?? '').replace(COLOR_KEPT, ' ')));
+
 /** The same eight fields for both, so the card and the database do not care; what each one holds differs. */
 const NOTES = {
   mens: {
@@ -112,13 +119,28 @@ const NOTES = {
     shape: '{"summary":"","sides_and_back":"overall length and perimeter shape","fade_or_taper":"layering and weight removal: where the layers start, how much weight comes out","top_length_and_texture":"bangs, face framing and texture, technique","hairline_and_neck":"parting, hairline and how the ends are finished","styling_product":"","daily_routine":"","barber_script":"two or three sentences they can read out to their stylist"}',
   },
 };
-export function barberPrompt({ styleName, prompt, hasSide, styleGroup = 'mens' }) {
+/** The two color fields, the same for both groups. */
+const COLOR_SHAPE = '"color_formula":"technique and placement, target level and tone, root and blend, finish","color_swatches":[{"label":"Base / Root | All-Over | Highlights | Ends","salon_code":"level and tone, e.g. 6R / 6.44 Warm Copper or 8G / 8.3 Warm Honey Blonde","hex":"#RRGGBB"}]}';
+/** requireColor: the cut is a color look, so an answer without color details is refused (readBarber) and must not be offered here. */
+function colorRules({ hasBase, hasColor, requireColor }) {
+  const before = hasBase ? 'the original photo (Image 1)' : "the client's natural hair color", fill = 'fill in color_formula and 1 to 3 color_swatches';
+  return `HAIR COLOR
+${requireColor ? `This cut is a color look: always ${fill}, even when the target is close to ${before}.` : `${hasColor ? `The client asked for a hair color change: ${fill}.` : `If the finished hair visibly differs from ${before} in color, tone, gloss, highlights, balayage, bleach or grey, ${fill}.`} Different light alone is not a color change. If the hair color is unchanged from ${before}, answer "color_formula":"" and "color_swatches":[].`}
+color_formula: the estimated technique and placement, target level and tone, root and blend, and finish.
+color_swatches: one per distinct color. "salon_code" is the standard international salon level (1 to 10) and tone, as letters (N, A, G, C, R, V, B) and as a decimal (.0, .1, .3, .4, .44), with a short name. "hex" is # and six hex digits, sampled from the hair in the finished photo, away from glare and deep shadow.
+These are visual starting targets: the colorist formulates against the client's actual hair. When there is a color change, name the color target in the script they read out too.`;
+}
+/** The photos are attached in this order: the original front (hasBase), the finished front, the finished side (hasSide). */
+export function barberPrompt({ styleName, prompt, hasBase = false, hasSide = false, styleGroup = 'mens', hasColor = false, requireColor = false }) {
   const n = NOTES[styleGroup];
-  return `You are ${n.who}. The attached ${hasSide ? 'photos show the haircut a client wants, first from the front, then from the side' : 'photo shows the haircut a client wants'}.
-${quoted(`It was described as: ${styleName}`, prompt)}
-Write the notes their ${n.reader} needs to cut it. These are estimates read from a picture: ${n.estimates}, and never claim to be exact. Describe what the picture shows when it differs from the description. Say nothing about the person's face or identity.
-Answer with one JSON object and nothing else, every value a plain string, no markdown:
-${n.shape}`;
+  const images = [hasBase && 'the original photo of the client, before the cut', 'the finished haircut the client wants, from the front', hasSide && 'the same finished haircut, from the side'].filter(Boolean).map((what, i) => `Image ${i + 1} is ${what}.`);
+  return `You are ${n.who}. The attached photos, in order:
+${images.join('\n')}
+${quoted(`The haircut was described as: ${styleName}`, prompt)}
+Write the notes their ${n.reader} needs to make the finished haircut${hasBase ? '. Image 1 only shows the starting point' : ''}. These are estimates read from a picture: ${n.estimates}, and never claim to be exact. Describe what the finished picture shows when it differs from the description. Say nothing about the person's face or identity.
+${colorRules({ hasBase, hasColor, requireColor })}
+Answer with one JSON object and nothing else, no markdown, every value a plain string except color_swatches:
+${n.shape.slice(0, -1)},${COLOR_SHAPE}`;
 }
 
 // ---- answers ----
@@ -151,8 +173,20 @@ export function readAnalysis(text) {
     recommendations,
   };
 }
-export const BARBER_FIELDS = ['summary', 'sides_and_back', 'fade_or_taper', 'top_length_and_texture', 'hairline_and_neck', 'styling_product', 'daily_routine', 'barber_script'];
-export function readBarber(text) {
-  const a = parseJson(text);
-  return Object.fromEntries(BARBER_FIELDS.map((k) => [k, str(Array.isArray(a[k]) ? a[k].join('; ') : a[k], k, 1000)]));
+/** The lines of a card that can be edited. The swatches are kept next to them, as they were read. */
+export const BARBER_FIELDS = ['summary', 'sides_and_back', 'fade_or_taper', 'top_length_and_texture', 'hairline_and_neck', 'styling_product', 'daily_routine', 'barber_script', 'color_formula'];
+function readSwatches(list) {
+  if (!Array.isArray(list) || list.length > 3) throw badAnswer('color_swatches must be a list of at most 3');
+  return list.map((s) => {
+    if (typeof s?.hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(s.hex)) throw badAnswer(`bad hex: ${s?.hex}`); // it is drawn on the page, so nothing else gets through
+    return { label: str(s.label, 'label', 40), salon_code: str(s.salon_code, 'salon_code', 60), hex: s.hex.toUpperCase() };
+  });
+}
+/** requireColor: for a color look, an answer without any color details is refused. */
+export function readBarber(text, { requireColor = false } = {}) {
+  const a = parseJson(text), line = (k) => (Array.isArray(a[k]) ? a[k].join('; ') : a[k]), formula = line('color_formula');
+  const notes = Object.fromEntries(BARBER_FIELDS.map((k) => [k, k === 'color_formula' ? (typeof formula === 'string' ? formula.trim().slice(0, 1000) : '') : str(line(k), k, 1000)]));
+  notes.color_swatches = readSwatches(a.color_swatches ?? []);
+  if (requireColor && !notes.color_formula && !notes.color_swatches.length) throw badAnswer('missing color details');
+  return notes;
 }

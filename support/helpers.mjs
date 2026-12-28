@@ -29,7 +29,9 @@ export const ANALYSIS = {
   hair_profile: { color: 'brown', texture: 'wavy', density: 'medium', hairline: 'slightly high', current_length: '8 cm', summary: 'Good hair.' },
   recommendations: [0, 1, 2, 3, 4, 5].map((i) => ({ id: 'dup', name: `Cut ${i}`, category: i < 4 ? 'recommended' : 'Wildcard', length_group: i === 5 ? 'Long' : 'short', pitch: 'nice', why_it_fits: 'suits you', prompt: `prompt ${i}` })),
 };
+/** The eight lines every card has, and all that cards from before the color notes hold. */
 export const BARBER = { summary: 's', sides_and_back: '2 to 3', fade_or_taper: 'mid', top_length_and_texture: '5 cm', hairline_and_neck: 'natural', styling_product: 'clay', daily_routine: ['dry', 'style'], barber_script: 'Mid fade please.' };
+export const COLOR = { color_formula: 'Balayage from the cheekbones, level 8 gold, soft root.', color_swatches: [{ label: 'Base / Root', salon_code: '5N / 5.0 Natural Brown', hex: '#5A3E2B' }, { label: 'Highlights', salon_code: '8G / 8.3 Warm Honey Blonde', hex: '#c89d66' }] };
 
 export const USAGE = { promptTokenCount: 1000, candidatesTokenCount: 500, thoughtsTokenCount: 100 };
 export const textAnswer = (text, more = {}) => Response.json({ candidates: [{ content: { parts: [{ text: 'thinking about it', thought: true }, { text }] }, finishReason: 'STOP' }], usageMetadata: USAGE, ...more });

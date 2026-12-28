@@ -245,15 +245,21 @@ function drawDetail() {
   const q = r.options.quality; $('#tweakHint').textContent = `Makes a new ${q === 'pro' ? 'Pro' : 'Standard'} picture${price(q)}${r.options.renderSide ? ' for each view' : ''}.`;
   el.hidden = false;
 }
+const HEX = /^#[0-9A-F]{6}$/i;
+/** The color is a filled circle in an svg: the page's own rules block inline styles. */
+const swatchItem = (x) => `<li class="swatch-item"><svg class="swatch-dot" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="${x.hex}"/></svg><div><span>${esc(x.label)}</span><b class="swatch-code">${esc(x.salon_code)}</b><code class="swatch-hex">${x.hex}</code></div></li>`;
 function drawBarber() {
   const el = $('#barber'), r = byId(ui.detail);
   if (!ui.barber || !r?.front) { el.hidden = true; return; }
   if (el.contains(document.activeElement) && document.activeElement.tagName === 'TEXTAREA') return; // somebody is typing in it
   const n = r.barber_notes, working = isWorking(r.barber_status), womens = r.style_group === 'womens';
+  const line = ([k, label]) => `<label class="${k === 'barber_script' ? 'say' : ''}"><span>${label}</span><textarea rows="1" maxlength="1500" data-note="${k}" data-render="${r.id}">${esc(noteEdits.get(`${r.id}/${k}`)?.value ?? n[k])}</textarea></label>`;
+  const swatches = (n?.color_swatches ?? []).filter((x) => HEX.test(x.hex)); // cards written before color notes have none
+  const color = swatches.length || n?.color_formula ? `<section class="color"><h3>Color &amp; codes</h3>${swatches.length ? `<ul class="swatches">${swatches.map(swatchItem).join('')}</ul>` : ''}${line(['color_formula', 'Color formula &amp; placement'])}</section>` : '';
   put(el, `<div class="bar"><button class="icon" data-act="back" aria-label="Back">${BACK}</button><h2>${esc(r.style_name)}</h2></div><div class="body">
     <div class="pair"><img src="${esc(r.front)}" alt="Front view">${r.side ? `<img src="${esc(r.side)}" alt="Side view">` : ''}</div>
     ${working ? '<p class="est">Writing the notes...</p>' : r.barber_status === 'failed' ? `<p class="err">${esc(r.barber_error ?? 'The notes could not be written.')}</p>` : ''}
-    ${n ? `<p class="est">Suggested estimates read from a picture. Confirm them with your ${womens ? 'stylist' : 'barber'}. Tap any line to edit it.</p>${(womens ? FIELDS_WOMENS : FIELDS_MENS).map(([k, label]) => `<label class="${k === 'barber_script' ? 'say' : ''}"><span>${label}</span><textarea rows="1" maxlength="1500" data-note="${k}" data-render="${r.id}">${esc(noteEdits.get(`${r.id}/${k}`)?.value ?? n[k])}</textarea></label>`).join('')}` : ''}
+    ${n ? `<p class="est">Suggested estimates read from a picture. Confirm them with your ${womens ? 'stylist' : 'barber'}. Tap any line to edit it.</p>${color}${(womens ? FIELDS_WOMENS : FIELDS_MENS).map(line).join('')}` : ''}
     ${working ? '' : `<button class="btn wide" data-act="notes"${off()}>${n ? 'Write new notes' : 'Write the notes'}</button>`}</div>`);
   el.hidden = false;
 }

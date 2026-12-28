@@ -39,7 +39,7 @@ test('the whole way: analyze, try on, side view, tweak, notes, favorite, delete'
   assert.deepEqual(sent(), [['image', [F, M]], ['image', [S, M, M]]]); // the original photo is always there, so the face cannot drift
   assert.match(a.fake.calls[0].text, /Image 2 is the current render to tweak/); assert.match(a.fake.calls[1].text, /Image 3 is the earlier side view/);
 
-  assert.equal((await a.call('PATCH', `/api/renders/${k.id}`, { barber_notes: { summary: 'x' } })).status, 409); await a.call('POST', `/api/renders/${k.id}/barber`, {}); await a.settle(); assert.deepEqual(sent().at(-1), ['text', [M, M]]);
+  assert.equal((await a.call('PATCH', `/api/renders/${k.id}`, { barber_notes: { summary: 'x' } })).status, 409); await a.call('POST', `/api/renders/${k.id}/barber`, {}); await a.settle(); assert.deepEqual(sent().at(-1), ['text', [F, M, M]]); // the original first, so a new color can be told from their own
   let n = await a.cut(k.id); assert.deepEqual([n.barber_status, n.barber_notes.sides_and_back], ['done', '2 to 3']); await a.call('PATCH', `/api/renders/${k.id}`, { barber_notes: { sides_and_back: 'Number 1' }, is_favorite: true });
   n = await a.cut(k.id); assert.deepEqual([n.barber_notes.sides_and_back, n.barber_notes.summary, n.is_favorite], ['Number 1', 's', true]); assert.equal((await a.call('PATCH', `/api/renders/${k.id}`, { barber_notes: { __proto__x: 'y' } })).status, 400);
 

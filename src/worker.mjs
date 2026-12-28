@@ -1,7 +1,7 @@
 // What each kind of job does.
 import { AppError } from './errors.mjs';
 import { MIME, sniff } from './files.mjs';
-import { IMAGE_ORDER, analyzePrompt, barberPrompt, nearestRatio, readAnalysis, readBarber, renderPrompt } from './prompts.mjs';
+import { IMAGE_ORDER, analyzePrompt, barberPrompt, hasColorChange, nearestRatio, readAnalysis, readBarber, renderPrompt } from './prompts.mjs';
 import { groupOfRender } from './styles.mjs';
 
 const gone = () => new AppError(404, 'That was deleted.', 'gone');
@@ -69,8 +69,14 @@ export function createHandlers({ db, files, gemini, models }) {
 
   async function barber({ job, signal }) {
     const r = db.render(job.target_id); if (!r?.front_out_path) throw gone();
+    const set = db.photoSet(r.photo_set_id), options = JSON.parse(r.options_json), requireColor = !!options.allowColor;
     db.setRender(r.id, { barber_status: 'running' });
-    const notes = await askJson({ signal, prompt: barberPrompt({ styleName: r.style_name, prompt: r.prompt, hasSide: !!r.side_out_path, styleGroup: groupOfRender(r) }), photos: [r.front_out_path, r.side_out_path], read: readBarber });
+    const notes = await askJson({
+      signal,
+      prompt: barberPrompt({ styleName: r.style_name, prompt: r.prompt, hasBase: !!set?.front_path, hasSide: !!r.side_out_path, styleGroup: groupOfRender(r), hasColor: hasColorChange({ options, prompt: r.prompt, tweak: options.tweak }), requireColor }),
+      photos: [set?.front_path, r.front_out_path, r.side_out_path], // the order barberPrompt describes
+      read: (text) => readBarber(text, { requireColor }),
+    });
     db.setRender(r.id, { barber_notes_json: JSON.stringify(notes), barber_status: 'done' });
   }
 
