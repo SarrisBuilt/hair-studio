@@ -1,6 +1,5 @@
 // Everything the tests share. No test ever reaches a provider: fetch and the three CLIs are always the stand-ins below.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createAi } from '../src/ai.mjs';
 import { readAi } from '../src/ai-config.mjs';
@@ -11,6 +10,8 @@ import { openDb } from '../src/db.mjs';
 import { createFiles, sniff } from '../src/files.mjs';
 import { createQueue } from '../src/queue.mjs';
 import { createHandlers } from '../src/worker.mjs';
+import { addCli, removeCli, systemEnv, tempDir } from './cli-stubs.mjs';
+export { LINKS, SLOW, WINDOWS, alive, npmShim, startOf, tempDir } from './cli-stubs.mjs';
 
 export const KEY = 'test-key-not-real-0123456789';
 export const MODELS = { text: 'gemini-3.5-flash-lite', standard: 'gemini-3.1-flash-image', pro: 'gemini-3-pro-image' };
@@ -57,11 +58,6 @@ export function fakeGemini() {
   return fake;
 }
 
-export function tempDir(t) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'hair-test-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
-  return dir;
-}
 /** Keys of every kind in the server's own environment. None of them may ever reach a CLI. */
 export const LEAKS = { GEMINI_API_KEY: 'leak-1-gemini', GOOGLE_API_KEY: 'leak-2-google', OPENAI_API_KEY: 'leak-3-openai', ANTHROPIC_API_KEY: 'leak-4-anthropic', AI_API_KEY: 'leak-5-any', GOOGLE_APPLICATION_CREDENTIALS: 'leak-6', ANTHROPIC_AUTH_TOKEN: 'leak-7', CODEX_API_KEY: 'leak-8', APP_PASSWORD: 'leak-9', NODE_OPTIONS: '' };
 /** A sign-in token as text: header and claims are JSON text, whatever is in them. */
@@ -75,15 +71,14 @@ export const OTHER_MODELS = [{ modelId: 'claude-x', name: 'Other maker' }, { mod
 export function sandbox(t, conf = {}) {
   forgetFlags(); // they go by the same names in every sandbox
   const home = tempDir(t), bin = path.join(home, 'bin'), at = (f) => path.join(home, f); mkdirSync(bin);
-  for (const [name, file] of [['agy', 'fake-agy.mjs'], ['claude', 'fake-cli.mjs'], ['codex', 'fake-cli.mjs']]) { writeFileSync(path.join(bin, name), `#!${process.execPath}\nimport(${JSON.stringify(new URL(file, import.meta.url).href)});\n`); chmodSync(path.join(bin, name), 0o755); }
+  for (const [name, file] of [['agy', 'fake-agy.mjs'], ['claude', 'fake-cli.mjs'], ['codex', 'fake-cli.mjs']]) addCli(bin, name, new URL(file, import.meta.url).href);
   const setConf = (c) => writeFileSync(at('fake.json'), JSON.stringify(c)); setConf(conf);
   writeFileSync(at('made.jpg'), jpeg(WIDTH.made, 1152, 9000)); writeFileSync(at('analysis.json'), JSON.stringify(ANALYSIS)); writeFileSync(at('barber.json'), JSON.stringify(BARBER));
   mkdirSync(at('codex')); writeFileSync(at('codex/auth.json'), codexAuth(), { mode: 0o600 }); writeFileSync(at('codex/AGENTS.md'), 'personal rules');
   const lines = (f) => (existsSync(at(f)) ? readFileSync(at(f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
   return { home, at, setConf, lines, starts: () => lines('starts.log'), prompts: () => lines('prompts.log'), cli: () => lines('cli.log'), helps: () => lines('help.log'), json: (f) => JSON.parse(readFileSync(at(f), 'utf8')),
-    env: { ...LEAKS, HOME: home, PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, USER: 'test', LANG: 'C', CODEX_HOME: at('codex'), XDG_CONFIG_HOME: at('config') } };
+    uninstall: (name) => removeCli(bin, name), env: { ...LEAKS, ...systemEnv(bin), HOME: home, USER: 'test', LANG: 'C', CODEX_HOME: at('codex'), XDG_CONFIG_HOME: at('config') } };
 }
-export const alive = (pid) => { try { process.kill(pid, 0); return !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, 'utf8')); } catch { return false; } };
 
 /** settings: the AI part of .env. sb: a sandbox, for the CLIs. */
 export function build(t, { dataDir = tempDir(t), fake = fakeGemini(), apiKey = KEY, settings = { GEMINI_API_KEY: apiKey }, sb, monthlyBudgetUsd = 100, handlers, log = () => {}, timeoutMs = 20_000 } = {}) {

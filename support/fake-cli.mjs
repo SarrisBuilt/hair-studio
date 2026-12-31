@@ -6,7 +6,7 @@ const FLAGS = {
   claude: ['--print', '--tools <tools...>', '--allowedTools <tools...>', '--setting-sources <sources>', '--safe-mode', '--strict-mcp-config', '--mcp-config <configs...>', '--permission-mode <mode>', '--permission-prompts <target>', '--json-schema <schema>', '--no-session-persistence', '--disable-slash-commands', '--effort <level>'],
   codex: ['--ephemeral', '--ignore-user-config', '--ignore-rules', '--disable <FEATURE>', '-s, --sandbox <SANDBOX_MODE>', '--output-schema <FILE>', '--skip-git-repo-check', '--json'],
 };
-const name = path.basename(process.argv[1]), args = process.argv.slice(2), home = process.env.HOME, conf = JSON.parse(fs.readFileSync(path.join(home, 'fake.json'), 'utf8'));
+const { name } = path.parse(process.argv[1]), args = process.argv.slice(2), home = process.env.HOME, conf = JSON.parse(fs.readFileSync(path.join(home, 'fake.json'), 'utf8'));
 const read = (dir) => Object.fromEntries(fs.readdirSync(dir, { withFileTypes: true }).filter((f) => f.isFile()).map((f) => [f.name, fs.readFileSync(path.join(dir, f.name), 'latin1')]));
 let stdin = ''; process.stdin.setEncoding('utf8'); for await (const d of process.stdin) stdin += d;
 const { CODEX_HOME } = process.env, codexHome = CODEX_HOME && { files: read(CODEX_HOME), mode: fs.statSync(path.join(CODEX_HOME, 'auth.json')).mode & 0o777 };

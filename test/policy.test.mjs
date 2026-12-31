@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hookVerdict, inside, mayRun, ranOutside } from '../src/policy.mjs';
+import { LINKS } from '../support/cli-stubs.mjs';
 
 const jobDir = mkdtempSync(path.join(tmpdir(), 'hair-job-'));
-writeFileSync(path.join(jobDir, 'base_front.jpg'), 'x'); symlinkSync('/etc/passwd', path.join(jobDir, 'link.jpg'));
+writeFileSync(path.join(jobDir, 'base_front.jpg'), 'x'); if (LINKS) symlinkSync(process.execPath, path.join(jobDir, 'link.jpg'));
 test.after(() => rmSync(jobDir, { recursive: true, force: true }));
 const image = { kind: 'image', jobDir }, text = { kind: 'text', jobDir };
 const call = (name, args) => ({ name, args, rawInput: args });
@@ -16,7 +17,7 @@ const YES = [call('invoke_subagent', { TypeName: 'image-generator', Prompt: 'p',
 const NO = [
   call('run_command', { CommandLine: 'id' }), call('write_file', { Path: path.join(jobDir, 'a') }), call('edit_file', {}), call('search_web', { query: 'x' }), call('call_mcp_tool', { ServerName: 'x' }), call('list_dir', { Path: jobDir }),
   call('invoke_subagent', { TypeName: 'browser' }), call('invoke_subagent', { TypeName: 'image-generator-x' }), call('invoke_subagent', { Role: 'image-generator' }), call('invoke_subagent', {}),
-  call('read_file', { Path: '/etc/passwd' }), call('read_file', { Path: `${jobDir}/../x` }), call('read_file', { Path: `${jobDir}-2/x` }), call('read_file', { Path: jobDir }), call('read_file', { Path: path.join(jobDir, 'link.jpg') }), call('read_file', {}), call('read_file', { Path: ['a'] }),
+  call('read_file', { Path: '/etc/passwd' }), call('read_file', { Path: `${jobDir}/../x` }), call('read_file', { Path: `${jobDir}-2/x` }), call('read_file', { Path: jobDir }), call('read_file', { Path: process.execPath }), ...(LINKS ? [call('read_file', { Path: path.join(jobDir, 'link.jpg') })] : []), call('read_file', {}), call('read_file', { Path: ['a'] }),
   call(undefined, {}), {}, undefined, null, { name: 'read_file', rawInput: 'x' },
 ];
 
@@ -47,7 +48,7 @@ test('two pictures per job, also when the calls come at the same moment', async 
   const draw = (dir, paths = [path.join(dir, 'base_front.jpg')]) => new Promise((ok, no) => { const c = execFile(process.execPath, [hook, 'image', dir], (e, out) => (e ? no(e) : ok(JSON.parse(out).decision))); c.stdin.end(JSON.stringify({ toolCall: call('generate_image', { ImagePaths: paths }) })); });
   const a = fresh(); assert.equal(await draw(a, ['/etc/passwd']), 'deny'); // a refused call uses nothing up
   assert.deepEqual([await draw(a), await draw(a), await draw(a), await draw(a)], ['allow', 'allow', 'deny', 'deny']);
-  const b = fresh(); assert.ok((await Promise.all(Array.from({ length: 8 }, () => draw(b)))).filter((d) => d === 'allow').length <= 2);
+  const b = fresh(); assert.equal((await Promise.all(Array.from({ length: 8 }, () => draw(b)))).filter((d) => d === 'allow').length, 2);
   assert.equal(await draw(mkdtempSync(path.join(jobDir, 'n-'))), 'deny'); // no place to count: no picture
 });
 test('a tool that ran outside the policy is noticed, a refused one is not a problem', () => {

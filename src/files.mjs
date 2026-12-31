@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { AppError } from './errors.mjs';
+import { inside } from './policy.mjs';
 
 export const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 export const MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
@@ -54,11 +55,7 @@ export function createFiles(dataDir) {
   const root = path.resolve(dataDir);
   for (const d of ['', 'photos', 'refs', 'renders']) mkdirSync(path.join(root, d), { recursive: true, mode: 0o700 });
   /** The database holds paths relative to the data folder; nothing outside it can be opened or removed. */
-  const abs = (rel) => {
-    const to = path.resolve(root, rel);
-    if (!to.startsWith(root + path.sep)) throw new Error('path outside the data folder');
-    return to;
-  };
+  const abs = (rel) => { if (!inside(root, rel)) throw new Error('path outside the data folder'); return path.resolve(root, rel); };
   const write = (rel, buf) => { const to = abs(rel), tmp = `${to}.${randomUUID()}.tmp`; writeFileSync(tmp, buf, { mode: 0o600 }); renameSync(tmp, to); return rel; };
   return {
     root, abs, write,

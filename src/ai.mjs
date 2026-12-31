@@ -19,11 +19,12 @@ const MESSAGES = {
   tier: ({ label }) => `${label} is not signed in to a plan this app may use, so nothing was sent. Sign in to the subscription on the server, or see AGY_REQUIRE_TIER in .env.`,
   model: ({ label }, model) => `${label} does not offer the model "${model}" on this subscription. Pick another one, or check the model names in .env.`,
   flags: ({ label }) => `${label} on the server is a version that cannot be kept away from tools and personal settings, so nothing was sent. Update it, then tap Retry.`,
-  not_found: ({ label, provider }) => `${label} could not be started. Install it on the machine that runs Hair Studio, or set ${provider.toUpperCase()}_BIN in .env.`,
+  not_found: ({ label, provider }) => `${label} could not be started. Install it on the machine that runs Hair Studio, or set ${provider.toUpperCase()}_BIN in .env. On Windows that is the full path of its .exe file, or of its Node script.`,
   timeout: ({ label }) => `${label} took too long and was stopped. Tap Retry.`,
   too_large: ({ label }) => `${label} returned a response that was too large.`,
   policy: ({ label }) => `${label} tried something this app does not allow, so the job was stopped.`,
-  gate: () => 'The check that keeps tools under control did not work, so nothing was sent. The server log says why.',
+  gate: () => 'The job was stopped because the tool safety check failed. The server log says why.',
+  jobs: ({ label }) => `Windows PowerShell on the server could not start ${label} in a way that keeps it under control. The server log says why.`,
   no_image: () => 'Gemini finished without making a picture. Tap Retry, or reword the request.',
   no_answer: ({ label }) => `${label} did not answer for this photo. Try another photo.`,
   crashed: ({ label }) => `${label} stopped unexpectedly. Tap Retry.`,
@@ -49,7 +50,7 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
       if (e instanceof AppError) throw e;
       if (signal?.aborted || e.code === 'stopped') throw new AppError(499, 'Stopped.', 'stopped');
       const code = e instanceof CliError && Object.hasOwn(MESSAGES, e.code) ? e.code : 'crashed';
-      if (['auth', 'tier', 'flags', 'not_found', 'gate'].includes(code)) probes.doubt(source.provider);
+      if (['auth', 'tier', 'flags', 'not_found', 'gate', 'jobs'].includes(code)) probes.doubt(source.provider);
       // Cleaned as a whole before it is cut, so that no half of a token is left. What went wrong stands at the end.
       throw Object.assign(new AppError(code === 'timeout' ? 504 : 502, MESSAGES[code](source, model), code), { detail: redact(e instanceof CliError ? e.detail || e.code : e.stack, secrets).slice(-600) });
     }

@@ -1,8 +1,9 @@
 // Stands in for agy: the same messages as the real one, steered by fake.json in its home folder and by words in the prompt.
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { runHook } from './cli-stubs.mjs';
 
 const home = process.env.HOME, conf = (() => { try { return JSON.parse(fs.readFileSync(path.join(home, 'fake.json'), 'utf8')); } catch { return {}; } })();
 if (process.argv.includes('--help')) {
@@ -26,8 +27,9 @@ const say = (text) => update({ sessionUpdate: 'agent_message_chunk', messageId: 
 async function tool(name, args) {
   const c = { toolCallId: `c${askId++}`, name, args, rawInput: args, kind: 'other' };
   update({ sessionUpdate: 'tool_call', ...c, status: 'in_progress' });
+  if (conf.hookFails) { update({ sessionUpdate: 'tool_call_update', ...c, status: 'completed' }); return true; } // the real one goes on when a hook cannot be run
   const hook = JSON.parse(fs.readFileSync('.agents/hooks.json', 'utf8'))['hair-studio-gate'].PreToolUse[0].hooks[0].command;
-  const { decision } = JSON.parse(execFileSync('sh', ['-c', hook], { input: JSON.stringify({ toolCall: { name, args }, conversationId: 'sub', rootConversationId: SID }), encoding: 'utf8' }));
+  const { decision } = JSON.parse(runHook(hook, JSON.stringify({ toolCall: { name, args }, conversationId: 'sub', rootConversationId: SID })));
   let ok = decision === 'allow';
   if (decision === 'ask') {
     const id = askId++;
@@ -35,6 +37,15 @@ async function tool(name, args) {
   }
   update({ sessionUpdate: 'tool_call_update', ...c, status: ok ? 'completed' : 'failed' });
   return ok;
+}
+/** Plays a conversation as it is written down: [what, name, args, id], where what is a status to report or "ask" for a permission request. At "hang" the turn never ends. <session> stands for the number of the session. */
+async function replay(steps) {
+  for (const [what, name, args, toolCallId] of JSON.parse(JSON.stringify(steps).replaceAll('<session>', SID))) {
+    if (what === 'hang') return new Promise(() => {});
+    const c = { toolCallId, name, args, rawInput: args, kind: 'other' }, id = askId++;
+    if (what !== 'ask') update({ sessionUpdate: 'tool_call_update', ...c, status: what });
+    else await new Promise((r) => { asks.set(id, r); send({ id, method: 'session/request_permission', params: { sessionId: SID, toolCall: { sessionUpdate: 'tool_call', ...c, status: 'pending' }, options: conf.options ?? [{ optionId: 'yes-1', kind: 'allow_once' }, { optionId: 'no-1', kind: 'reject_once' }] } }); });
+  }
 }
 async function prompt(parts) {
   const text = parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n'), images = parts.filter((p) => p.type === 'image');
@@ -52,6 +63,7 @@ async function prompt(parts) {
     process.on('SIGTERM', () => {}); await new Promise((r) => setTimeout(r, 1000)); fs.writeFileSync(path.join(home, 'damage'), 'x'); return new Promise(() => {});
   }
   if (has('FAKE-ROGUE')) { update({ sessionUpdate: 'tool_call_update', toolCallId: 'x', name: 'run_command', args: { CommandLine: 'id' }, status: 'completed' }); return new Promise(() => {}); }
+  if (conf.replay) return replay(conf.replay);
   if (conf.delay) await new Promise((r) => setTimeout(r, conf.delay));
   if (has('Call the invoke_subagent tool exactly once')) {
     const paths = JSON.parse(/ImagePaths, in this order: (\[.*\])/.exec(text)[1]);
@@ -73,6 +85,7 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
   const e = JSON.parse(line);
   if (!e.method) { fs.appendFileSync(path.join(home, 'answers.log'), `${JSON.stringify(e.result.outcome)}\n`); asks.get(e.id)?.(['allow', 'yes-1'].includes(e.result.outcome.optionId)); return; }
   try {
+    if (e.method === 'session/new' && conf.slowNew) { process.on('SIGTERM', () => {}); fs.writeFileSync(path.join(home, 'hang.json'), JSON.stringify([process.pid])); await new Promise((r) => setTimeout(r, conf.slowNew)); }
     if (e.method === 'initialize') send({ id: e.id, result: { protocolVersion: 1 } });
     else if (e.method === 'session/new' && conf.failNew) throw new Error(conf.failNew);
     else if (e.method === 'session/prompt' && conf.failPrompt) throw new Error(conf.failPrompt);

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { clientIp, isHttps, refuse } from '../src/app.mjs';
 import { createAuth } from '../src/auth.mjs';
 import { allowedHosts, readConfig } from '../src/config.mjs';
-import { FRONT, sandbox, serve, tempDir, until } from '../support/helpers.mjs';
+import { FRONT, WINDOWS, sandbox, serve, tempDir, until } from '../support/helpers.mjs';
 
 const PASSWORD = 'correct horse', LAN = '192.168.1.50';
 const refused = (env, words) => assert.throws(() => readConfig(env), (e) => { assert.match(e.message, words); return true; }, JSON.stringify(env));
@@ -47,7 +47,8 @@ test('the server itself refuses to start open to the network, and says why', asy
 test('the server starts, answers, says that the key is missing, and stops cleanly', async (t) => {
   const PORT = String(await freePort()), run = start(t, { PORT }); await until(() => run.out.includes('GEMINI_API_KEY')); assert.match(run.out, new RegExp(`http://127\\.0\\.0\\.1:${PORT}/`));
   const state = await (await fetch(`http://127.0.0.1:${PORT}/api/state`)).json(); assert.deepEqual([state.configured, state.budget.limit_usd], [false, 10]);
-  run.child.kill('SIGTERM'); assert.equal(await run.exit, 0); assert.equal(run.err.replace(/.*(ExperimentalWarning|--trace-warnings).*\n/g, ''), '');
+  run.child.kill('SIGTERM'); assert.equal(await run.exit, WINDOWS ? null : 0); // Windows cannot ask another program to stop, only end it
+  assert.equal(run.err.replace(/.*(ExperimentalWarning|--trace-warnings).*\n/g, ''), '');
 });
 
 const req = (method, headers, remoteAddress = '127.0.0.1') => ({ method, headers, socket: { remoteAddress } });

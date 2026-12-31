@@ -12,7 +12,7 @@ import { createFiles } from './files.mjs';
 import { createQueue } from './queue.mjs';
 import { createHandlers } from './worker.mjs';
 
-process.umask(0o077);
+if (process.platform !== 'win32') process.umask(0o077); // on Windows, who may read a file is up to the folder it is in
 const stop = (message) => { console.error(message); process.exit(1); };
 
 loadDotEnv(fileURLToPath(new URL('../.env', import.meta.url)));

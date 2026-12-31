@@ -3,13 +3,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { checkGate, findImage } from '../src/agy.mjs';
-import { childEnv, classify, cleanDeadJobDirs, forgetFlags } from '../src/cli-exec.mjs';
+import { findImage } from '../src/agy.mjs';
+import { childEnv, classify, cleanDeadJobDirs, forgetFlags, noteBox, noteOwner } from '../src/cli-exec.mjs';
 import { ANALYSIS_SCHEMA, readAnalysis } from '../src/prompts.mjs';
-import { AGY_MODELS, LEAKS, OTHER_MODELS, alive, build, codexAuth, jpeg, jwt, sandbox, until } from '../support/helpers.mjs';
+import { AGY_MODELS, LEAKS, LINKS, OTHER_MODELS, SLOW, WINDOWS, alive, build, codexAuth, jpeg, jwt, sandbox, startOf, until } from '../support/helpers.mjs';
 
+const PRIVATE = WINDOWS ? 0o666 : 0o600; // Windows has no such bits, and always says this
 const PHOTOS = [jpeg(900), jpeg(1000)].map((b) => ({ mimeType: 'image/jpeg', data: b.toString('base64') }));
 const failure = async (promise) => { try { await promise; } catch (e) { return e; } throw new Error('it should have failed'); };
 const code = async (promise) => (await failure(promise)).code;
@@ -24,7 +26,7 @@ const noKeys = (env) => { const s = JSON.stringify(env); for (const v of Object.
 
 test('the environment of a CLI is a list of what stays', () => {
   const base = { ...LEAKS, HOME: 'h', PATH: 'p', USER: 'u', XDG_CONFIG_HOME: 'c', XDG_SECRET: 's', CODEX_HOME: 'x', LANG: 'l' };
-  assert.deepEqual(childEnv(base), { HOME: 'h', PATH: 'p', USER: 'u', XDG_CONFIG_HOME: 'c', LANG: 'l' }); assert.equal(childEnv(base, { CODEX_HOME: 'own' }).CODEX_HOME, 'own');
+  assert.deepEqual(childEnv(base, {}, 'linux'), { HOME: 'h', PATH: 'p', USER: 'u', XDG_CONFIG_HOME: 'c', LANG: 'l' }); assert.equal(childEnv(base, { CODEX_HOME: 'own' }).CODEX_HOME, 'own');
 });
 test('a program without one of the switches that shut it in is not used, and one that has them all is asked only once', async (t) => {
   for (const [provider, flags] of [['claude', ['--tools', '--setting-sources', '--safe-mode', '--strict-mcp-config', '--mcp-config', '--permission-mode', '--permission-prompts', '--json-schema', '--no-session-persistence', '--disable-slash-commands', '--effort']], ['codex', ['--ephemeral', '--ignore-user-config', '--ignore-rules', '--disable', '--sandbox', '--output-schema', '--skip-git-repo-check', '--json']], ['agy', ['--include-default-customizations']]]) {
@@ -57,7 +59,7 @@ test('claude: signed out, on a key, or unclear means nothing is sent', async (t)
 });
 test('claude: a tool that starts ends the run, and other failures are plain', async (t) => {
   const use = (name, type = 'tool_use') => ({ type: 'assistant', message: { content: [{ type, name, input: {} }] } }), c = client(t, 'claude', { lines: [use('Bash')], stay: true }), began = Date.now();
-  assert.equal(await code(c.say()), 'policy'); assert.ok(Date.now() - began < 5000); c.sb.setConf({ lines: [use('web_search', 'server_tool_use')], stay: true }); assert.equal(await code(c.say()), 'policy');
+  assert.equal(await code(c.say()), 'policy'); assert.ok(Date.now() - began < 5000 * SLOW); c.sb.setConf({ lines: [use('web_search', 'server_tool_use')], stay: true }); assert.equal(await code(c.say()), 'policy');
   for (const [conf, want] of [[{ lines: [{ type: 'result', is_error: true, result: "You've hit your session limit" }], exit: 1 }, 'quota'], [{ lines: [], exit: 1, stderr: 'panic /srv/secret' }, 'crashed'], [{ lines: [] }, 'crashed'], [{ lines: [{ type: 'result', result: ' ' }] }, 'no_answer'], [{ lines: ['x'.repeat(3 * 1024 * 1024)] }, 'too_large']]) { c.sb.setConf(conf); const e = await failure(c.say()); assert.equal(e.code, want); assert.doesNotMatch(e.message, /secret/); }
   assert.deepEqual(c.jobs(), []); c.free();
 });
@@ -74,16 +76,16 @@ test('codex: signed in with ChatGPT is checked first, then the photos as files a
 test('codex: works from a private copy of the sign-in, the same one from the first check to the answer', async (t) => {
   const { sb, say, jobs } = client(t, 'codex', { swapAuth: codexAuth({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-swapped' }) }), original = readFileSync(sb.at('codex/auth.json'), 'latin1'); await say(); // the original is swapped while the sign-in is being checked
   const steps = [...sb.helps(), ...sb.cli()]; assert.deepEqual(steps.map((r) => r.args[0]), ['exec', 'login', 'exec']); assert.equal(new Set(steps.map((r) => r.cwd)).size, 1);
-  for (const r of steps) { assert.equal(r.env.CODEX_HOME, path.join(r.cwd, 'codex-home')); assert.deepEqual(r.codexHome, { files: { 'auth.json': original }, mode: 0o600 }); } // no AGENTS.md, no settings, and nothing of the swap
+  for (const r of steps) { assert.equal(r.env.CODEX_HOME, path.join(r.cwd, 'codex-home')); assert.deepEqual(r.codexHome, { files: { 'auth.json': original }, mode: PRIVATE }); } // no AGENTS.md, no settings, and nothing of the swap
   assert.match(readFileSync(sb.at('codex/auth.json'), 'utf8'), /sk-swapped/); assert.deepEqual(jobs(), []); assert.equal(await code(say()), 'auth'); // the next job does see it
 });
 test('codex: a sign-in file that is not a private ChatGPT one of our own is not used', async (t) => {
   const c = client(t, 'codex'), file = c.sb.at('codex/auth.json'), away = c.sb.at('elsewhere.json'), put = (text, mode = 0o600) => { rmSync(file, { recursive: true, force: true }); writeFileSync(file, text); chmodSync(file, mode); };
   for (const [what, make] of [
-    ['a link', () => { writeFileSync(away, codexAuth(), { mode: 0o600 }); rmSync(file); symlinkSync(away, file); }], ['readable by all', () => put(codexAuth(), 0o644)], ['readable by the group', () => put(codexAuth(), 0o640)], ['missing', () => rmSync(file)], ['a folder', () => mkdirSync(file)],
+    ...(LINKS ? [['a link', () => { writeFileSync(away, codexAuth(), { mode: 0o600 }); rmSync(file); symlinkSync(away, file); }]] : []), ...(WINDOWS ? [] : [['readable by all', () => put(codexAuth(), 0o644)], ['readable by the group', () => put(codexAuth(), 0o640)]]), ['missing', () => rmSync(file)], ['a folder', () => mkdirSync(file)],
     ['an API key', () => put(codexAuth({ auth_mode: 'apikey' }))], ['a key next to the sign-in', () => put(codexAuth({ OPENAI_API_KEY: 'sk-x' }))], ['no mode', () => put(codexAuth({ auth_mode: undefined }))], ['not JSON', () => put('oops')], ['null', () => put('null')], ['run out', () => put(codexAuth({}, -1))],
   ]) { make(); const e = await failure(c.say()); assert.equal(e.code, 'auth', what); assert.match(e.message, /nothing was sent/); }
-  assert.deepEqual([c.sb.cli(), c.sb.helps(), c.jobs()], [[], [], []]); put(codexAuth({ OPENAI_API_KEY: '' })); await c.say(); c.free(); assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual([c.sb.cli(), c.sb.helps(), c.jobs()], [[], [], []]); put(codexAuth({ OPENAI_API_KEY: '' })); await c.say(); c.free(); assert.equal(statSync(file).mode & 0o777, PRIVATE);
   const { CODEX_HOME, ...env } = c.sb.env, d = client(t, 'codex'); delete d.sb.env.CODEX_HOME; assert.equal(await code(d.say()), 'auth'); mkdirSync(d.sb.at('.codex')); writeFileSync(d.sb.at('.codex/auth.json'), codexAuth(), { mode: 0o600 }); await d.say(); // the usual place, when none is named
 });
 test('codex: a sign-in that could end during the job, or does not say when it ends, is not used', async (t) => {
@@ -123,7 +125,7 @@ test('agy: a level is part of the model, and exactly the one that was picked is 
 });
 test('agy, a question: photos inline, no keys, the right command line, no files and no tools', async (t) => {
   const { sb, say, jobs, free } = client(t, 'agy'); assert.equal(readAnalysis(await say()).face_shape, 'Oval');
-  const [s] = sb.starts(); assert.deepEqual(s.args, ['acp', '--include-default-customizations=false']); assert.match(s.cwd, /tmp\/run-\d+-[\w-]+$/); noKeys(s.env); assert.deepEqual([sb.prompts()[0].images, sb.prompts()[0].files], [PHOTOS.map((p) => p.data), {}]);
+  const [s] = sb.starts(); assert.deepEqual(s.args, ['acp', '--include-default-customizations=false']); assert.match(s.cwd, /tmp[\\/]run-\d+-[\w-]+$/); noKeys(s.env); assert.deepEqual([sb.prompts()[0].images, sb.prompts()[0].files], [PHOTOS.map((p) => p.data), {}]);
   assert.deepEqual(jobs(), []); assert.equal(alive(s.pid), false); assert.equal(await code(say('FAKE-TOOL look')), 'policy'); free();
 });
 test('agy: nothing is sent near the limit, when it cannot be read, or off a subscription', async (t) => {
@@ -138,21 +140,21 @@ test('agy: without a reserve the last bit may be used, but there must still be a
 });
 test('agy: settings that point it at an API key, or that cannot be read, mean it is not even started', async (t) => {
   const c = client(t, 'agy'), dir = c.sb.at('.gemini/antigravity-cli'), file = path.join(dir, 'settings.json'); mkdirSync(dir, { recursive: true });
-  for (const make of [() => writeFileSync(file, '{"modelProvider":"gemini"}'), () => writeFileSync(file, '{"modelProvider":{"type":"vertex"}}'), () => writeFileSync(file, '{ oops'), () => writeFileSync(file, '[]'), () => writeFileSync(file, 'null'), () => { rmSync(file); mkdirSync(file); }, () => { rmSync(file, { recursive: true }); writeFileSync(c.sb.at('fine.json'), '{}'); symlinkSync(c.sb.at('fine.json'), file); }]) { make(); for (const run of [c.say, c.draw]) assert.equal(await code(run()), 'auth', String(make)); }
-  assert.deepEqual([c.sb.helps(), c.sb.lines('usage.log'), c.sb.starts()], [[], [], []]); for (const fine of ['{}', '{"modelProvider":""}', '{"permissions":{"allow":[]}}']) { rmSync(file); writeFileSync(file, fine); await c.say(); } c.free();
+  for (const make of [() => writeFileSync(file, '{"modelProvider":"gemini"}'), () => writeFileSync(file, '{"modelProvider":{"type":"vertex"}}'), () => writeFileSync(file, '{ oops'), () => writeFileSync(file, '[]'), () => writeFileSync(file, 'null'), () => { rmSync(file); mkdirSync(file); }, ...(LINKS ? [() => { rmSync(file, { recursive: true }); writeFileSync(c.sb.at('fine.json'), '{}'); symlinkSync(c.sb.at('fine.json'), file); }] : [])]) { make(); for (const run of [c.say, c.draw]) assert.equal(await code(run()), 'auth', String(make)); }
+  assert.deepEqual([c.sb.helps(), c.sb.lines('usage.log'), c.sb.starts()], [[], [], []]); for (const fine of ['{}', '{"modelProvider":""}', '{"permissions":{"allow":[]}}']) { rmSync(file, { recursive: true }); writeFileSync(file, fine); await c.say(); } c.free();
 });
 test('agy: only Gemini models that are one model', async (t) => {
   const c = client(t, 'agy', {}, { TEXT_MODELS: 'Gemini Nothing, Other maker, claude-x, Many hands', AGY_IMAGE_MODELS: 'Other maker' }); for (const model of ['Gemini Nothing', 'Other maker', 'claude-x', 'Many hands']) { const e = await failure(c.say('x', { model })); assert.equal(e.code, 'model'); assert.ok(e.message.includes(model)); } assert.equal(await code(c.draw('x', { model: 'Other maker' })), 'model'); assert.equal(c.sb.prompts().length, 0);
 });
 test('agy: one admission at a time over both kinds of work, and every place is given back', async (t) => {
-  const c = client(t, 'agy', { remaining: 0.045, slowUsage: 80, delay: 400 }), got = await Promise.allSettled([c.say(), c.draw(), c.say()]); assert.deepEqual(got.map((x) => x.reason?.code), [undefined, undefined, 'quota']); // 4.5% left: room for two, not for a third
+  const c = client(t, 'agy', { remaining: 0.045, slowUsage: 80, delay: 400 * SLOW }), got = await Promise.allSettled([c.say(), c.draw(), c.say()]); assert.deepEqual(got.map((x) => x.reason?.code), [undefined, undefined, 'quota']); // 4.5% left: room for two, not for a third
   assert.deepEqual(c.sb.lines('usage.log'), ['in', 'out', 'in', 'out', 'in', 'out']); c.sb.setConf({ remaining: 0.035 }); for (let i = 0; i < 2; i++) { await c.say(); assert.equal(await code(c.say('FAKE-CRASH')), 'crashed'); }
 });
 
 // ---- agy, pictures ----
 test('agy, a picture: from copies of the photos in a folder of its own, asked for one yes at a time', async (t) => {
   const { sb, draw, jobs, free } = client(t, 'agy'), made = await draw('THE BRIEF'); assert.deepEqual([made.bytes.length, made.mime, made.ext], [9000, 'image/jpeg', 'jpg']);
-  const [p] = sb.prompts(), [s] = sb.starts(); assert.deepEqual([p.images, p.files], [[], { 'image-1.jpg': 8000, 'image-2.jpg': 8000 }]); assert.ok(p.text.includes(JSON.stringify([`${s.cwd}/image-1.jpg`, `${s.cwd}/image-2.jpg`]))); assert.match(p.text, /AspectRatio: "3:4"[^]*Image 1 \(image-1\.jpg\), Image 2 \(image-2\.jpg\)[^]*THE BRIEF\nBRIEF END$/);
+  const [p] = sb.prompts(), [s] = sb.starts(); assert.deepEqual([p.images, p.files], [[], { 'image-1.jpg': 8000, 'image-2.jpg': 8000 }]); assert.ok(p.text.includes(JSON.stringify([path.join(s.cwd, 'image-1.jpg'), path.join(s.cwd, 'image-2.jpg')]))); assert.match(p.text, /AspectRatio: "3:4"[^]*Image 1 \(image-1\.jpg\), Image 2 \(image-2\.jpg\)[^]*THE BRIEF\nBRIEF END$/);
   assert.deepEqual(sb.lines('answers.log'), [{ outcome: 'selected', optionId: 'yes-1' }, { outcome: 'selected', optionId: 'yes-1' }]); noKeys(s.env); assert.deepEqual(jobs(), []); assert.equal((await draw('FAKE-NOPATH')).bytes.length, 9000); free(); // found also when its path is not named
 });
 test('agy, a picture: a yes that was not offered is not made up', async (t) => {
@@ -160,25 +162,54 @@ test('agy, a picture: a yes that was not offered is not made up', async (t) => {
 });
 test('agy, a picture: two drawings and no more, and a tool off the list ends it at once', async (t) => {
   const c = client(t, 'agy'); await c.draw('FAKE-LOOP'); assert.deepEqual(c.sb.json('more.json'), [true, false, false, false]); const began = Date.now();
-  assert.equal(await code(c.draw('FAKE-START')), 'policy'); assert.ok(Date.now() - began < 1500); assert.equal(alive(c.sb.json('hang.json')[0]), false); await new Promise((r) => { setTimeout(r, 1100); }); assert.equal(existsSync(c.sb.at('damage')), false); // it ignores SIGTERM, so this was the hard kill
+  assert.equal(await code(c.draw('FAKE-START')), 'policy'); assert.ok(Date.now() - began < 1500 * SLOW); assert.equal(alive(c.sb.json('hang.json')[0]), false); await new Promise((r) => { setTimeout(r, 1100); }); assert.equal(existsSync(c.sb.at('damage')), false); // it ignores SIGTERM, so this was the hard kill
   assert.equal(await code(c.draw('FAKE-ROGUE')), 'policy'); assert.equal(await code(c.draw('FAKE-QUOTA')), 'quota'); assert.equal(await code(c.draw('FAKE-FLOOD')), 'too_large'); const e = await failure(c.draw('FAKE-CRASH')); assert.equal(e.code, 'crashed'); assert.doesNotMatch(e.message, /secret/); assert.equal(e.detail, 'exit 3'); c.free();
 });
 test('agy: a timeout or a stop ends the whole process group, and nothing stays behind', async (t) => {
-  let c = client(t, 'agy', {}, {}, { timeoutMs: 1500 }); assert.equal(await code(c.draw('FAKE-HANG')), 'timeout'); for (const pid of c.sb.json('hang.json')) assert.equal(alive(pid), false); assert.deepEqual(c.jobs(), []);
+  let c = client(t, 'agy', {}, {}, { timeoutMs: 1500 * SLOW }); assert.equal(await code(c.draw('FAKE-HANG')), 'timeout'); for (const pid of c.sb.json('hang.json')) assert.equal(alive(pid), false); assert.deepEqual(c.jobs(), []);
   c = client(t, 'agy'); const stop = new AbortController(), waiting = code(c.say('FAKE-HANG', { signal: stop.signal })); await until(() => existsSync(c.sb.at('hang.json'))); stop.abort(); assert.equal(await waiting, 'stopped'); for (const pid of c.sb.json('hang.json')) assert.equal(alive(pid), false); assert.deepEqual(c.jobs(), []);
 });
+test('agy: stopped before the question, it does not get it any more, also when it answers late', async (t) => {
+  const c = client(t, 'agy', { slowNew: 500 }), stop = new AbortController(), waiting = code(c.say('look', { signal: stop.signal })); await until(() => existsSync(c.sb.at('hang.json'))); stop.abort(); // it goes on until it is forced to end
+  assert.equal(await waiting, 'stopped'); assert.deepEqual([existsSync(c.sb.at('set.log')), existsSync(c.sb.at('prompts.log')), alive(c.sb.json('hang.json')[0]), c.jobs()], [false, false, false, []]);
+});
 test('agy: a picture that is no picture is refused', async (t) => { const c = client(t, 'agy'); writeFileSync(c.sb.at('made.jpg'), Buffer.alloc(9000)); assert.equal(await code(c.draw()), 'bad_image'); });
-test('the gate proves itself before it is relied on', () => { checkGate(); });
+test('agy, a picture: when agy goes on without asking the gate, the job ends at once and its picture is not used', async (t) => {
+  const c = client(t, 'agy', { hookFails: true }), e = await failure(c.draw()); assert.deepEqual([e.code, e.detail, c.sb.lines('answers.log')], ['gate', 'agy went on without asking the tool gate', []]); assert.match(e.message, /tool safety check failed/); assert.deepEqual(c.jobs(), []); c.free();
+});
+test('agy, a picture: a yes counts for the call it was given to and nothing else', async (t) => {
+  const RUN = ['run_command', { CommandLine: 'id' }], START = ['invoke_subagent', { TypeName: 'image-generator' }], READ = ['read_file', { Path: 'image-1.jpg' }], DRAW = ['generate_image', { ImagePaths: ['image-1.jpg'] }], NO_GATE = 'agy went on without asking the tool gate', hang = ['hang'];
+  const play = async (replay, more) => { const c = client(t, 'agy', { replay, ...more }, {}, { timeoutMs: 20_000 * SLOW }), e = await failure(c.draw()); assert.deepEqual(c.jobs(), []); c.free(); return [e.code, e.detail, ...c.sb.lines('answers.log').map((a) => a.optionId ?? a.outcome)]; };
+  const asIs = (call, id) => [['in_progress', ...call, id], ['pending', ...call, id], ['ask', ...call, id], ['in_progress', ...call, id], ['completed', ...call, id]], begun = asIs(START, '1'), drawn = (id) => [['in_progress', ...DRAW, id], ['completed', ...DRAW, id], ['completed', ...DRAW, id]]; // the order in which the real one reports a call
+  for (const [name, want, steps, more] of [
+    ['a refused command, then a drawing', ['no-1'], [['ask', ...RUN, '1'], ['in_progress', ...DRAW, '2']]],
+    ['a refused command, then a finished drawing', ['no-1'], [['ask', ...RUN, '1'], ['completed', ...DRAW, '2']]],
+    ['a read, then a drawing', ['yes-1'], [['ask', ...READ, '1'], ['in_progress', ...DRAW, '2']]],
+    ['a read, then an answer from the subagent', ['yes-1'], [...asIs(READ, '1'), ['in_progress', 'send_message', { Recipient: '<session>' }, '2']]],
+    ['a read, then the subagent', ['yes-1'], [['ask', ...READ, '1'], ['completed', ...START, '2']]],
+    ['one read, then another', ['yes-1'], [...asIs(READ, '1'), ['completed', ...READ, '2']]],
+    ['a yes to a read used for the subagent', ['yes-1'], [['ask', ...READ, '1'], ['completed', ...START, '1']]],
+    ['the subagent, then a read nobody asked for', ['yes-1'], [...begun, ['completed', ...READ, '2']]],
+    ['the subagent twice', ['yes-1'], [...begun, ['completed', ...START, '2']]],
+    ['a yes that was not there to give', ['cancelled'], [['ask', ...START, '1'], ['in_progress', ...DRAW, '2']], { options: [{ optionId: 'a', kind: 'allow_always' }] }],
+    ['without numbers: two reads on one yes', ['yes-1'], [['ask', ...READ], ['completed', ...READ], ['completed', ...READ]]],
+  ]) assert.deepEqual(await play([...steps, hang], more), ['gate', NO_GATE, ...want], name);
+  const TWO = [...begun, ...asIs(READ, 's:1'), ...drawn('s:2'), ['in_progress', ...DRAW, 's:3'], ['failed', ...DRAW, 's:3'], ...drawn('s:4')], yes = ['yes-1', 'yes-1'];
+  assert.deepEqual(await play([...TWO, ['in_progress', ...DRAW, 's:5'], ['failed', ...DRAW, 's:5']]), ['no_image', 'finished with 0 messages and no picture', ...yes]); // all in order: nothing is ended early
+  assert.deepEqual(await play([...asIs(READ, '0'), ...begun]), ['no_image', 'finished with 0 messages and no picture', ...yes]);
+  for (const id of ['s:5', undefined]) assert.deepEqual(await play([...TWO, ['completed', ...DRAW, id], hang]), ['gate', 'agy made more pictures than the tool gate allows', ...yes]);
+});
 test('findImage never returns our own photos or anything outside the session', (t) => {
   const sb = sandbox(t), jobDir = sb.at('job'); mkdirSync(jobDir); const given = [path.join(jobDir, 'image-1.jpg')], o = { sessionId: 's', jobDir, brainDir: sb.at('brain'), given }; for (const f of [given[0], sb.at('other.jpg')]) writeFileSync(f, 'x');
-  assert.equal(findImage([`${given[0]} and ${sb.at('other.jpg')} /etc/x.jpg`], o), null); writeFileSync(path.join(jobDir, 'out.png'), 'x'); assert.equal(findImage([`[pic](${jobDir}/out.png).`], o), path.join(jobDir, 'out.png'));
+  assert.equal(findImage([`${given[0]} and ${sb.at('other.jpg')} /etc/x.jpg`], o), null); writeFileSync(path.join(jobDir, 'out.png'), 'x'); assert.equal(findImage([`[pic](${path.join(jobDir, 'out.png')}).`], o), path.join(jobDir, 'out.png'));
 });
 test('classify', () => { for (const [s, c] of [['429 Too Many Requests', 'quota'], ['Out of prepaid AI credits', 'quota'], ['UNAUTHENTICATED', 'auth'], ['please sign in', 'auth'], ['model x does not exist: not found', 'model'], ['boom', 'crashed']]) assert.equal(classify(s), c, s); });
 
 test('job folders of a server that is gone are cleared, with what it left running; those of a living one are not', async (t) => {
   const { dataDir, sb } = client(t, 'agy'), tmp = path.join(dataDir, 'tmp'), dead = await new Promise((r) => { const c = spawn(process.execPath, ['-e', '']); c.on('exit', () => r(c.pid)); });
   const folder = (pid, name) => { const d = path.join(tmp, `run-${pid}-${name}`); mkdirSync(d, { recursive: true }); return d; }, old = folder(dead, 'old'), mine = folder(process.pid, 'mine'), other = path.join(tmp, 'notes'); mkdirSync(other);
-  const left = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e3)'], { cwd: old, detached: true, stdio: 'ignore' }); t.after(() => { try { process.kill(left.pid, 'SIGKILL'); } catch { /* gone */ } });
-  if (existsSync('/proc/self/stat')) { const stat = readFileSync(`/proc/${left.pid}/stat`, 'utf8'); writeFileSync(path.join(old, '.owner.json'), JSON.stringify({ serverPid: dead, childPid: left.pid, bin: process.execPath, childStart: stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] })); }
-  await cleanDeadJobDirs(dataDir); assert.deepEqual([existsSync(old), existsSync(mine), existsSync(other)], [false, true, true]); if (existsSync('/proc/self/stat')) assert.equal(alive(left.pid), false); await cleanDeadJobDirs(sb.at('nowhere'));
+  const left = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e3)'], { cwd: old, detached: true, windowsHide: true, stdio: 'ignore' }); t.after(() => { try { process.kill(left.pid, 'SIGKILL'); } catch { /* gone */ } });
+  // On Windows its job object and its helper are gone already, and only the program itself is left.
+  if (WINDOWS) noteBox(old, { jobName: `Local\\hair-studio-job-${randomUUID()}`, helperPid: dead, helperStart: '1', bin: process.execPath, childPid: left.pid, childStart: startOf(left.pid) }); else noteOwner(old, left.pid, process.execPath);
+  await cleanDeadJobDirs(dataDir); assert.deepEqual([existsSync(old), existsSync(mine), existsSync(other), alive(left.pid)], [false, true, true, false]); assert.deepEqual(readdirSync(tmp).sort(), ['notes', path.basename(mine)]); await cleanDeadJobDirs(sb.at('nowhere'));
 });

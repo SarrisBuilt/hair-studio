@@ -45,6 +45,8 @@ cp .env.example .env
 npm start
 ```
 
+This works natively on **Linux, macOS and Windows**, with API keys and with the subscription CLIs. On Windows use PowerShell or a command prompt, and `copy` instead of `cp`; WSL is not needed.
+
 Open **http://localhost:3032**. There is no `npm install` and no build step. With a subscription instead of a key, open **Settings** in the app and turn it on for text and for images. See [Choose Your AI](#choose-your-ai).
 
 ### Run with Docker
@@ -123,8 +125,17 @@ Two parts of the app use AI, and each has its own source. A failure in one never
 **How the subscription CLIs are kept in check.** They run only when you turned them on, in Settings or in `.env`. Before anything is sent, Hair Studio checks that the installed version has every switch it relies on and that the CLI is signed in to a subscription and not to an API key, and hands it no keys at all. If any check fails, nothing is sent. Each job runs in a throwaway folder without your own settings, hooks, MCP servers or rules. For the analysis and the notes every tool is off. For pictures, `agy` may only start its image subagent, read the photos of that job, and draw at most twice. Anything else ends the job on the spot. `agy` keeps its own copy of what it draws under `~/.gemini/antigravity-cli/brain/`, which deleting a cut here does not remove.
 
 - **`agy`** must be on a plan Hair Studio knows to be a subscription, must report its Gemini limits, and must not have a `modelProvider` in its `settings.json`. `AGY_QUOTA_RESERVE=0` lets it use the last of those limits; the limits must still be readable.
-- **`codex`** gets a private copy of the ChatGPT sign-in in `auth.json` (from `CODEX_HOME`, or `~/.codex`) for each job, so your own `AGENTS.md` and settings stay out of it. The file must be a regular file that only you can read (`chmod 600`), not a link. A sign-in kept only in the system keyring is not supported. When the session has run out, or could run out during a job, use `codex` once or run `codex login` again.
+- **`codex`** gets a private copy of the ChatGPT sign-in in `auth.json` (from `CODEX_HOME`, or `~/.codex`) for each job, so your own `AGENTS.md` and settings stay out of it. The file must be a regular file that only you can read (`chmod 600`), and neither it nor a folder above it may be a link. A sign-in kept only in the system keyring is not supported, see below for macOS. When the session has run out, or could run out during a job, use `codex` once or run `codex login` again.
 - **`claude`** must be signed in with a Claude.ai plan.
+
+**Subscription CLIs on macOS and Windows.** They run natively on both, and never through a shell.
+
+- **macOS:** Codex may keep its sign-in in the keychain, where Hair Studio cannot read it. Put `cli_auth_credentials_store = "file"` in `~/.codex/config.toml`, then run `codex login` again.
+- **Windows, finding the CLI:** folders in `PATH` are searched in order, and `.exe` comes before `.cmd`. A `.cmd` file is never run itself: when npm, pnpm or yarn wrote it for a Node program, Hair Studio starts that program directly. One that sets variables such as `NODE_PATH`, as pnpm often does, is not accepted. When Settings says it does not know the `.cmd` file, or the CLI is not in `PATH`, set `AGY_BIN`, `CLAUDE_BIN` or `CODEX_BIN` to the full path of the `.exe` file or of the Node script (`.js`, `.mjs`, `.cjs`): `CLAUDE_BIN='C:\Program Files\Claude\claude.exe'`. Use single quotes or none, because in double quotes `\n` and `\t` mean something else. Network folders (`\\server\share`) are not accepted.
+- **Windows, keeping hold of the CLI:** each one runs in a Windows job object, so that whatever it starts ends with it. Node cannot make one, so Hair Studio starts one hidden Windows PowerShell, which comes with Windows, and compiles a small helper there when a CLI is first used. Where PowerShell is blocked or locked down, no CLI is started, and the server log says why.
+- **Windows, who can read your files:** there is no `chmod 600` there. Your sign-ins, photos and database are protected by the permissions of the folder they are in, so keep Hair Studio and its data inside your own user profile (`C:\Users\<you>`), on an NTFS drive.
+- **Windows, `agy`:** the folder of Hair Studio and `DATA_DIR` must not have `%`, `!`, `&` or `^` in their path. The check that keeps `agy`'s tools under control cannot be started safely from there, so nothing is sent.
+- **When a CLI cannot be ended**, or cannot be shown to be the one Hair Studio started, the folder of that job stays in `data/tmp` and is looked at again at the next start.
 
 If the source or model you picked is turned off or removed later, the app says so and you have to pick again. It never moves to another way of paying by itself, also not when you take a subscription out of `.env` and leave a key there: the app waits until you pick the key.
 
@@ -218,7 +229,7 @@ Real environment variables always override `.env`. Values are single-line; wrap 
 | `TEXT_<NAME>_MODEL`, `TEXT_<NAME>_MODELS`, `TEXT_<NAME>_EFFORT` | *(empty)* | The same for one provider: `GEMINI`, `OPENAI`, `ANTHROPIC`, `COMPATIBLE`, `AGY`, `CLAUDE` or `CODEX`. |
 | `TEXT_CUSTOM_EFFORTS`, `TEXT_<NAME>_CUSTOM_EFFORTS` | *(only `default`)* | The effort levels of models the app does not know, for all providers or for one. |
 | `AI_` instead of `TEXT_` | *(empty)* | Used for each `TEXT_` setting left blank, such as `AI_PROVIDER` or `AI_EFFORT`. |
-| `AGY_BIN`, `CLAUDE_BIN`, `CODEX_BIN` | *(from `PATH`)* | Program name or full path. |
+| `AGY_BIN`, `CLAUDE_BIN`, `CODEX_BIN` | *(from `PATH`)* | Program name or full path. On Windows the full path of the `.exe` file or of the Node script. |
 | `AGY_QUOTA_RESERVE`, `AGY_REQUIRE_TIER` | `0.03`, *(any plan)* | Stop when this share of the `agy` limit is left, and insist on a plan by part of its id. |
 | `HOST`, `PORT` | `127.0.0.1`, `3032` | Bind address and port. |
 | `ALLOWED_HOSTS` | *(empty)* | Comma-separated hostnames/IPs allowed in `Host` headers (required with `HOST=0.0.0.0`). |
@@ -236,11 +247,12 @@ Real environment variables always override `.env`. Values are single-line; wrap 
 npm test
 ```
 
-Runs the full test suite on Node's built-in runner with stand-ins for every API and CLI (no API key, no sign-in, no network, $0 cost).
+Runs the full test suite on Node's built-in runner with stand-ins for every API and CLI (no API key, no sign-in, no network, $0 cost). GitHub runs it on Linux, macOS and Windows for every push (`.github/workflows/ci.yml`).
 
 - `src/styles.mjs` holds all 38 Men's & Women's cuts and inline SVG icons.
 - `src/prompts.mjs` holds every prompt and JSON validator.
 - `src/ai-config.mjs` reads the AI settings in `.env`, `src/probe.mjs` looks which CLIs are signed in, and `src/ai.mjs` keeps the switches and picks and sends each job where it belongs.
+- `src/cli-exec.mjs` finds, starts and ends the CLIs on each system, on Windows with `src/windows-jobs.mjs`.
 - `src/policy.mjs` is the rule book for what an `agy` job may do.
 - `src/pricing.mjs` holds the dated model price table.
 

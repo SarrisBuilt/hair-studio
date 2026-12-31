@@ -1,9 +1,8 @@
 // A question about photos to claude or codex, on the subscription they are signed in to: no key and no tools. The program and
 // its sign-in are checked before anything is sent, and a tool that starts anyway ends the run.
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
-import { CLI_TIMEOUT_MS, CliError, REPORT_TIMEOUT_MS, checkFlags, ended, event, plain, readRegular, report, runJob } from './cli-exec.mjs';
+import { CLI_TIMEOUT_MS, CliError, REPORT_TIMEOUT_MS, checkFlags, ended, event, homeOf, plain, readRegular, report, runJob } from './cli-exec.mjs';
 import { EXT } from './files.mjs';
 
 const NO_TOOLS = 'Use no tools, commands, scripts or file reads. Every photo is already attached to this message: look at them and answer at once.';
@@ -70,8 +69,9 @@ function expiry(token) {
  * happens to the original afterwards changes nothing. lastsMs: how long the job may take at most. Returns the folder.
  */
 export function snapshotCodexHome(env, jobDir, lastsMs) {
-  const file = path.join(env.CODEX_HOME || path.join(env.HOME || homedir(), '.codex'), 'auth.json'), no = (why) => new CliError('auth', `auth.json: ${why}`);
-  const bytes = readRegular(file, 'auth.json', (st) => { if (process.getuid && st.uid !== process.getuid()) throw no('belongs to somebody else'); if (process.getuid && (st.mode & 0o077) !== 0) throw no('others can read it; run chmod 600 on it'); });
+  const file = path.join(env.CODEX_HOME || path.join(homeOf(env), '.codex'), 'auth.json'), no = (why) => new CliError('auth', `auth.json: ${why}`);
+  // Windows has neither owners nor modes like these: there the user's own profile folder is what keeps others out.
+  const bytes = readRegular(file, 'auth.json', (st) => { if (process.getuid && Number(st.uid) !== process.getuid()) throw no('belongs to somebody else'); if (process.getuid && (Number(st.mode) & 0o077) !== 0) throw no('others can read it; run chmod 600 on it'); });
   if (!bytes) throw no('there is none; run codex login');
   let auth = null; try { auth = JSON.parse(bytes.toString('utf8')); } catch { /* checked below */ }
   if (auth?.auth_mode !== 'chatgpt' || auth.OPENAI_API_KEY) throw no('not a ChatGPT sign-in');

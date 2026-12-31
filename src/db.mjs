@@ -50,7 +50,7 @@ CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 export function openDb(file) {
   const raw = new DatabaseSync(file);
-  if (file !== ':memory:') chmodSync(file, 0o600);
+  if (file !== ':memory:' && process.platform !== 'win32') chmodSync(file, 0o600);
   raw.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   const tx = (fn) => { raw.exec('BEGIN IMMEDIATE'); try { const r = fn(); raw.exec('COMMIT'); return r; } catch (e) { raw.exec('ROLLBACK'); throw e; } };
   const { user_version: at } = raw.prepare('PRAGMA user_version').get();

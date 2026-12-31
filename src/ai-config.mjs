@@ -59,8 +59,15 @@ const NO_TEXT = `Turn on a signed-in subscription in Settings, or add an API key
 class Bad extends Error {}
 const layer = (read) => { try { return read(); } catch (e) { if (!(e instanceof Bad)) throw e; return { state: 'invalid', error: e.message, start: null, sources: [] }; } };
 
-/** A program name to look up in PATH, or a full path. No shell ever sees it, and nothing that would mean something to one is accepted. */
-const isBinary = (s) => s !== '' && !/[\s\p{Cc}"'`$&|;<>()[\]{}*?!~#%^\\]/u.test(s) && !s.startsWith('-') && (!s.includes('/') || s.startsWith('/'));
+/**
+ * A program name to look up in PATH, or a full path: /opt/claude, C:\Program Files (x86)\Claude\claude.exe. No shell ever sees it, and nothing that would mean
+ * something to one is accepted, except the spaces and brackets such folders have. Not a network folder, and not a way up to another one.
+ */
+export function isBinary(s) {
+  const windows = /^[a-z]:[\\/]/i.test(s), full = windows || /^\/(?!\/)/.test(s);
+  if (!s || s !== s.trim() || s.startsWith('-') || /[^\S ]|[\p{Cc}"'`$&|;<>[\]{}*?!~#%^]/u.test(s) || s.split(/[\\/]/).includes('..')) return false;
+  return windows ? !s.includes(':', 2) : full ? !/[\\()]/.test(s) : !/[\\/:() ]/.test(s);
+}
 const list = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
 /** What one model can do: { id, label, efforts, defaultEffort, source }. No efforts: it has no such setting, or its name says it. source: 'builtin', 'env' or 'live'. */
@@ -103,7 +110,7 @@ export function readAi(env = process.env) {
 
   function program(provider) {
     const setting = `${provider.toUpperCase()}_BIN`, bin = val(setting) || provider;
-    if (!isBinary(bin)) throw new Bad(`${setting} in .env must be a program name or a full path, without spaces or special characters.`);
+    if (!isBinary(bin)) throw new Bad(`${setting} in .env must be a program name or a full path, without special characters.`);
     const cli = { mode: 'subscription', provider, label: CLI[provider].label, billing: 'subscription', bin, baseUrl: '' };
     if (provider !== 'agy') return cli;
     const quotaReserve = Number(val('AGY_QUOTA_RESERVE') || 0.03), requireTier = val('AGY_REQUIRE_TIER');

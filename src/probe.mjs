@@ -1,7 +1,7 @@
 // Which subscription CLIs can really be used right now: installed, able to be shut in, and signed in to a subscription. Every check
 // that comes before a question is made, and no question is ever asked, so looking uses nothing up. Neither what comes out
 // nor what goes to the log holds an account, an address, a path or a word the program wrote.
-import { CliError, plain } from './cli-exec.mjs';
+import { CliError, UNKNOWN_SHIM, plain } from './cli-exec.mjs';
 import { checkCli } from './cli-text.mjs';
 import { redact } from './errors.mjs';
 
@@ -12,10 +12,12 @@ const WHY = {
   tier: 'Signed in on the server, but not to a plan this app may use.',
   flags: 'The version on the server cannot be kept away from tools and personal settings. Update it.',
   not_found: 'Not installed on the server.',
+  shim: 'Installed, but started by a .cmd file this app does not know. Set AGY_BIN, CLAUDE_BIN or CODEX_BIN in .env to the full path of its .exe file, or of its Node script.',
   model: 'Offers no model this app can use.',
   timeout: 'Did not answer in time.',
   quota_unknown: 'Could not read what is left of the subscription.',
   gate: 'The check that keeps its tools under control does not work.',
+  jobs: 'Windows PowerShell on the server could not start it in a way that keeps it under control. The server log says why.',
   config: 'Its settings in .env are not valid.',
 };
 
@@ -30,9 +32,9 @@ export function createProbes({ sources, agy, dataDir, env, timeoutMs, secrets, l
       const models = provider === 'agy' ? await agy.look(signal) : await checkCli({ source, dataDir, env, timeoutMs, signal }).then(() => null);
       return { connected: true, models, message: null, at: now() };
     } catch (e) {
-      const code = e.code === 'stopped' ? 'timeout' : e.code;
-      // Only for these three does the code alone not say what to do.
-      log(redact(`${provider} cannot be used: ${plain(code ?? 'error')}${e instanceof CliError && ['tier', 'flags', 'gate'].includes(code) ? ` (${e.detail})` : ''}`, secrets));
+      const code = e.code === 'stopped' ? 'timeout' : e.detail === UNKNOWN_SHIM ? 'shim' : e.code;
+      // Only for these does the code alone not say what to do.
+      log(redact(`${provider} cannot be used: ${plain(code ?? 'error')}${e instanceof CliError && ['tier', 'flags', 'gate', 'jobs'].includes(code) ? ` (${e.detail})` : ''}`, secrets));
       return { connected: false, models: null, message: Object.hasOwn(WHY, code ?? '') ? WHY[code] : 'Could not be checked. The server log says why.', at: now() };
     }
   }

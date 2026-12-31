@@ -1,17 +1,17 @@
 // agy, Google's Antigravity CLI, on the subscription it is signed in to: JSON-RPC over stdin and stdout (the Agent Client
 // Protocol). Two kinds of job. "text" gets the photos inline and no tool at all. "image" may start the image subagent,
 // which draws with Nano Banana from the photos in the job's own folder (policy.mjs has the rules).
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { ORCHESTRATOR } from './ai-config.mjs';
-import { CliError, checkFlags, classify, ended, event, plain, readRegular, report, runCli } from './cli-exec.mjs';
+import { CliError, checkFlags, childEnv, classify, ended, event, homeOf, plain, readRegular, report, runCli, systemTool } from './cli-exec.mjs';
 import { EXT, checkRender } from './files.mjs';
-import { inside, mayRun, ranOutside } from './policy.mjs';
+import { IMAGE_AGENT, MAX_DRAWS, inside, mayRun, ranOutside } from './policy.mjs';
 
-const HOOK = fileURLToPath(new URL('./gate-hook.mjs', import.meta.url));
+const HOOK = fileURLToPath(new URL('./gate-hook.mjs', import.meta.url)), exec = promisify(execFile);
 const HELD_PER_JOB = 0.01;
 /** The plans known to be a subscription. Anything else, also one that is only new, could be billed by use. */
 const SUBSCRIPTION = /^(?:(?:ws-)?gemini-teams?-(?:standard|premium)-tier|(?:google-ai-|g1-)?(?:free|pro|ultra|individual|enterprise)(?:-tier)?|teams?-(?:standard|premium))$/i;
@@ -26,22 +26,39 @@ export function checkSettings(home) {
 }
 
 // ---- the gate ----
-let gateWorks = false;
-/** agy ignores a hook that fails to run, so the hook has to prove itself once before anything relies on it. */
-export function checkGate() {
-  if (gateWorks) return;
-  const dir = path.join(path.dirname(HOOK), 'no-such-job');
-  const ask = (kind, name, args) => JSON.parse(execFileSync(process.execPath, [HOOK, kind, dir], { input: JSON.stringify({ toolCall: { name, args } }), encoding: 'utf8', timeout: 10_000, env: {} })).decision;
-  const draw = ['invoke_subagent', { TypeName: 'image-generator' }];
-  let said; try { said = [ask('text', 'run_command', { CommandLine: 'id' }), ask('text', ...draw), ask('image', 'run_command', { CommandLine: 'id' }), ask('image', 'read_file', { Path: '/etc/passwd' }), ask('image', ...draw)].join(); } catch (e) { throw new CliError('gate', `the tool gate does not run: ${plain(e.code ?? e.name)}, exit ${e.status ?? 'unknown'}`); }
-  if (said !== 'deny,deny,deny,deny,ask') throw new CliError('gate', `the tool gate answered ${said.split(',').map(plain).join()}`);
-  gateWorks = true;
+/**
+ * The hook for the shell that agy hands it to, sh -c or on Windows cmd /c: { command, script }. script is what gate.cmd next to hooks.json has to hold, null
+ * elsewhere. On Windows agy may escape quotes on their way to cmd, which breaks any line that has some. So the line there has neither quotes nor spaces, and the
+ * file has the rest. cmd has no way to write some characters safely; a path with one of those is refused.
+ */
+export function buildHook(parts, platform = process.platform) {
+  if (platform !== 'win32') return { command: parts.map((p) => `'${p.replaceAll("'", `'\\''`)}'`).join(' '), script: null };
+  if (parts.some((p) => /[%"!&|<>^\p{Cc}]|\\$/u.test(p))) throw new CliError('gate', 'unsafe_hook_path');
+  const line = parts.map((p) => `"${p}"`).join(' '), utf8 = /[^\x20-\x7e]/.test(line) ? `"${systemTool(process.env, 'chcp.com')}" 65001 <nul >nul\r\n` : ''; // else cmd reads a name like Jané in the code page of the system
+  return { command: '.\\gate.cmd', script: `@echo off\r\n${utf8}${line}\r\n` };
 }
-const quote = (s) => `'${s.replaceAll("'", `'\\''`)}'`;
-function installGate(jobDir, kind) {
-  checkGate();
+/** What the gate has to say to a job of each kind before that job may start. Anything it cannot read is a no as well. */
+const call = (name, args) => JSON.stringify({ toolCall: { name, args } }), DRAW = call('invoke_subagent', { TypeName: 'image-generator' }), RUN = call('run_command', { CommandLine: 'id' });
+const GATE_TESTS = { text: [[RUN, 'deny'], [DRAW, 'deny'], ['{not-json', 'deny']], image: [[RUN, 'deny'], [call('read_file', { Path: HOOK }), 'deny'], [DRAW, 'ask'], ['{not-json', 'deny']] };
+/**
+ * agy ignores a hook that fails to run, so the very hook this job gets proves itself first, through the same shell and from the same folder. On Windows also
+ * with quotes around it, the other way it may arrive there. Resolves to the line for hooks.json. The job folder must hold .agents already.
+ */
+export async function checkGate(kind, jobDir, env = process.env) {
+  const cwd = path.join(jobDir, '.agents'), { command, script } = buildHook([process.execPath, HOOK, kind, jobDir]);
+  const [shell, flag] = script ? [systemTool(env, 'cmd.exe'), '/c'] : ['/bin/sh', '-c'], tests = (script ? [command, `"${command}"`] : [command]).flatMap((line) => GATE_TESTS[kind].map((t) => [line, ...t]));
+  const ask = async ([line, input]) => {
+    const run = exec(shell, [flag, line], { cwd, env: childEnv(env), timeout: 10_000, windowsHide: true, windowsVerbatimArguments: true });
+    run.child.stdin.on('error', () => {}); run.child.stdin.end(input); return JSON.parse((await run).stdout).decision;
+  };
+  let said, timer; const late = new Promise((_, no) => { timer = setTimeout(() => no({ code: 'timeout' }), 12_000); }); // when cmd is ended, what it started can still hold on to the answer
+  try { if (script) writeFileSync(path.join(cwd, 'gate.cmd'), script, { mode: 0o600 }); said = await Promise.race([late, Promise.all(tests.map(ask))]); } catch (e) { throw new CliError('gate', `the tool gate does not run: ${plain(String(e.code ?? e.name))}`); } finally { clearTimeout(timer); }
+  if (tests.some(([, , want], i) => said[i] !== want)) throw new CliError('gate', `the tool gate answered ${said.map(plain).join()}`);
+  return command;
+}
+async function installGate(jobDir, kind, env) {
   const dir = path.join(jobDir, '.agents'); mkdirSync(dir, { mode: 0o700 });
-  const command = [process.execPath, HOOK, kind, jobDir].map(quote).join(' ');
+  const command = await checkGate(kind, jobDir, env);
   writeFileSync(path.join(dir, 'hooks.json'), JSON.stringify({ 'hair-studio-gate': { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command, timeout: 15 }] }] } }), { mode: 0o600 });
 }
 
@@ -60,15 +77,25 @@ Look only at those files. Do not run commands, search the web or open anything e
 ${prompt}
 BRIEF END`;
 
-const IMAGE_PATH = /\/[^\s"'`<>()[\]]+\.(?:jpe?g|png|webp)/gi;
+/**
+ * The pictures a text names, the last one first. Only a full path (/... or C:\...) into one of the folders counts. Knowing how it starts is what finds one with
+ * spaces in it, with or without quotes around it: C:\Users\Jane Doe\job\hair.png.
+ */
+export function imagePaths(text, folders) {
+  return folders.flatMap((dir) => {
+    const start = dir.split(/[\\/]+/).map((s) => s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('[\\\\/]+');
+    return [...text.matchAll(new RegExp(`${start}[\\\\/]+[^\\r\\n"'\`<>|*?]{1,300}?\\.(?:jpe?g|png|webp)(?!\\w)`, 'gi'))];
+  }).sort((a, b) => b.index - a.index).map(([p]) => p);
+}
 /** The picture this session made: a path it named, else the newest one in its own folder. Never one of the photos we gave it. */
 export function findImage(texts, { sessionId, jobDir, brainDir, given }) {
-  const own = path.join(brainDir, sessionId), known = new Set(given.map((f) => path.resolve(f)));
+  const own = path.join(brainDir, sessionId), known = new Set(given.map((f) => path.resolve(f))), real = (p) => realpathSync.native(p);
   const ok = (p) => {
     if (known.has(path.resolve(p)) || !(inside(own, p) || inside(jobDir, p)) || !existsSync(p)) return false;
-    return !given.some((f) => existsSync(f) && realpathSync(f) === realpathSync(p)) && statSync(p).isFile();
+    return !given.some((f) => existsSync(f) && real(f) === real(p)) && statSync(p).isFile();
   };
-  for (const text of texts) for (const p of (text.match(IMAGE_PATH) ?? []).reverse()) if (ok(p)) return p;
+  const folders = [...new Set([own, jobDir].flatMap((d) => (existsSync(d) ? [d, real(d)] : [d])))]; // it may name a folder by its real name
+  for (const text of texts) for (const p of imagePaths(text, folders)) if (ok(p)) return p;
   let newest = null;
   try {
     for (const f of readdirSync(own)) {
@@ -81,7 +108,8 @@ export function findImage(texts, { sessionId, jobDir, brainDir, given }) {
 
 /** source: an agy source from readAi. One of these per server: it counts the jobs of both layers against the one subscription. */
 export function createAgy({ source: { bin, quotaReserve, requireTier }, dataDir, env = process.env, timeoutMs }) {
-  const run = (o) => runCli({ dataDir, bin, env, timeoutMs, ...o }), home = env.HOME || homedir();
+  // The home folder that is looked at here is also the one agy gets. On Windows it goes by USERPROFILE, whatever HOME says.
+  const home = homeOf(env), set = process.platform === 'win32' ? { USERPROFILE: home } : { HOME: home }, run = (o) => runCli({ dataDir, bin, env, set, timeoutMs, ...o });
   const brainDir = path.join(home, '.gemini', 'antigravity-cli', 'brain');
 
   /** What is left of the subscription: [{ window, remaining, resets }]. Anything unreadable counts as unknown, never as enough. */
@@ -115,7 +143,9 @@ export function createAgy({ source: { bin, quotaReserve, requireTier }, dataDir,
 
   /** A new session, once agy has said that it is on a subscription: { call, sessionId, messages, models }. Nothing is asked here yet. */
   async function open(io, { kind, jobDir }) {
-    const waiting = new Map(), messages = [], policy = { kind, jobDir }; let nextId = 0, sessionId = '';
+    const waiting = new Map(), messages = [], policy = { kind, jobDir }, starter = (c) => ['invoke_subagent', IMAGE_AGENT].includes(c.name); let nextId = 0, sessionId = '';
+    // What was said yes to, call by call. handedOff: one of those started the image subagent. drawn: the pictures it made.
+    const agreed = [], drawn = new Set(), callOf = (c) => `${c.name} ${c.toolCallId ?? ''}`; let handedOff = false;
     const send = (m) => io.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
     const call = (method, params) => new Promise((resolve, reject) => { const id = ++nextId; waiting.set(id, { resolve, reject }); send({ id, method, params }); });
     io.onLine((line) => {
@@ -123,12 +153,24 @@ export function createAgy({ source: { bin, quotaReserve, requireTier }, dataDir,
       if (m.method === 'session/request_permission') {
         // Only an answer that was offered counts, and "yes" only for this one time. Without a fitting one the question is called off, which is a no too.
         const offered = Array.isArray(m.params?.options) ? m.params.options.filter((o) => typeof o?.optionId === 'string') : [], named = (kinds, id) => kinds.map((k) => offered.find((o) => o.kind === k)).find(Boolean) ?? offered.find((o) => o.kind === undefined && o.optionId === id);
-        const pick = mayRun(m.params?.toolCall, policy) ? named(['allow_once'], 'allow') : named(['reject_once', 'reject_always'], 'deny');
+        const tool = m.params?.toolCall, yes = mayRun(tool, policy), pick = yes ? named(['allow_once'], 'allow') : named(['reject_once', 'reject_always'], 'deny');
+        if (yes && pick) { agreed.push(callOf(tool)); handedOff ||= starter(tool); }
         send({ id: m.id, result: { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } } });
       } else if (m.method === 'session/update') {
         if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') {
           const last = messages.at(-1); if (last && last.id === u.messageId) last.text += u.content.text; else messages.push({ id: u.messageId, text: String(u.content.text) });
-        } else if (['tool_call', 'tool_call_update'].includes(u?.sessionUpdate) && ranOutside(u, policy, sessionId)) throw new CliError('policy', `${plain(u.status)}: ${plain(u.name ?? u.title)}`); // killed on the spot
+        } else if (['tool_call', 'tool_call_update'].includes(u?.sessionUpdate)) { // either way it is killed on the spot
+          if (ranOutside(u, policy, sessionId)) throw new CliError('policy', `${plain(u.status)}: ${plain(u.name ?? u.title)}`);
+          // The gate makes agy ask before it starts the subagent and before it reads a file. When one of those is done without a yes to that very call, or the subagent
+          // is at work and nobody agreed to start it, agy did not run the gate, and nothing holds the subagent back. agy says "in_progress" before it asks, so for these two that is no proof yet.
+          const done = u.status === 'completed', no = (why) => { throw new CliError('gate', why); };
+          if (starter(u) || u.name === 'read_file') {
+            const at = agreed.indexOf(callOf(u)); if (done && at < 0) no('agy went on without asking the tool gate');
+            if (done && u.toolCallId === undefined) agreed.splice(at, 1); // without a number each yes is good for one call
+          } else if ((done || u.status === 'in_progress') && !handedOff) no('agy went on without asking the tool gate');
+          // The gate counts the drawings as well. A refused one is reported as started too, so only the finished ones count here.
+          if (done && u.name === 'generate_image' && drawn.add(u.toolCallId ?? Symbol('no number')).size > MAX_DRAWS) no('agy made more pictures than the tool gate allows');
+        }
       } else if (m.method && m.id !== undefined) send({ id: m.id, error: { code: -32601, message: 'Not supported' } });
       else if (waiting.has(m.id)) {
         const { resolve, reject } = waiting.get(m.id); waiting.delete(m.id);
@@ -159,7 +201,7 @@ export function createAgy({ source: { bin, quotaReserve, requireTier }, dataDir,
     return { sessionId, texts };
   }
   const start = ({ kind, prepare, session, ...o }) => run({
-    ...o, prepare: (jobDir) => { prepare?.(jobDir); installGate(jobDir, kind); return ['acp', '--include-default-customizations=false']; },
+    ...o, prepare: async (jobDir) => { prepare?.(jobDir); await installGate(jobDir, kind, env); return ['acp', '--include-default-customizations=false']; },
     session: (io, jobDir) => Promise.race([session(io, jobDir), io.closed.then((end) => { throw ended(end); })]),
   });
   async function job({ signal, ...o }) {
