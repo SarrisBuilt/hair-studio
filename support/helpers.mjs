@@ -1,12 +1,14 @@
-// Everything the tests share. No test ever reaches Google: fetch is always the stand-in below.
-import { mkdtempSync, rmSync } from 'node:fs';
+// Everything the tests share. No test ever reaches a provider: fetch and the three CLIs are always the stand-ins below.
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createAi } from '../src/ai.mjs';
+import { readAi } from '../src/ai-config.mjs';
 import { createApp } from '../src/app.mjs';
 import { createAuth } from '../src/auth.mjs';
+import { forgetFlags } from '../src/cli-exec.mjs';
 import { openDb } from '../src/db.mjs';
 import { createFiles, sniff } from '../src/files.mjs';
-import { createGemini } from '../src/gemini.mjs';
 import { createQueue } from '../src/queue.mjs';
 import { createHandlers } from '../src/worker.mjs';
 
@@ -60,16 +62,35 @@ export function tempDir(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
   return dir;
 }
-export function build(t, { dataDir = tempDir(t), fake = fakeGemini(), apiKey = KEY, monthlyBudgetUsd = 100, handlers, log = () => {} } = {}) {
+/** Keys of every kind in the server's own environment. None of them may ever reach a CLI. */
+export const LEAKS = { GEMINI_API_KEY: 'leak-1-gemini', GOOGLE_API_KEY: 'leak-2-google', OPENAI_API_KEY: 'leak-3-openai', ANTHROPIC_API_KEY: 'leak-4-anthropic', AI_API_KEY: 'leak-5-any', GOOGLE_APPLICATION_CREDENTIALS: 'leak-6', ANTHROPIC_AUTH_TOKEN: 'leak-7', CODEX_API_KEY: 'leak-8', APP_PASSWORD: 'leak-9', NODE_OPTIONS: '' };
+/** What codex keeps for a ChatGPT sign-in, with a token that lasts for `hours`. */
+export const codexAuth = (more = {}, hours = 48) => JSON.stringify({ auth_mode: 'chatgpt', OPENAI_API_KEY: null, tokens: { access_token: `x.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + hours * 3600 })).toString('base64url')}.x`, refresh_token: 'r' }, ...more });
+/** A home folder with agy, claude and codex in its PATH, all of them stand-ins and signed in. conf steers what they do. */
+export function sandbox(t, conf = {}) {
+  forgetFlags(); // they go by the same names in every sandbox
+  const home = tempDir(t), bin = path.join(home, 'bin'), at = (f) => path.join(home, f); mkdirSync(bin);
+  for (const [name, file] of [['agy', 'fake-agy.mjs'], ['claude', 'fake-cli.mjs'], ['codex', 'fake-cli.mjs']]) { writeFileSync(path.join(bin, name), `#!${process.execPath}\nimport(${JSON.stringify(new URL(file, import.meta.url).href)});\n`); chmodSync(path.join(bin, name), 0o755); }
+  const setConf = (c) => writeFileSync(at('fake.json'), JSON.stringify(c)); setConf(conf);
+  writeFileSync(at('made.jpg'), jpeg(WIDTH.made, 1152, 9000)); writeFileSync(at('analysis.json'), JSON.stringify(ANALYSIS)); writeFileSync(at('barber.json'), JSON.stringify(BARBER));
+  mkdirSync(at('codex')); writeFileSync(at('codex/auth.json'), codexAuth(), { mode: 0o600 }); writeFileSync(at('codex/AGENTS.md'), 'personal rules');
+  const lines = (f) => (existsSync(at(f)) ? readFileSync(at(f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+  return { home, at, setConf, lines, starts: () => lines('starts.log'), prompts: () => lines('prompts.log'), cli: () => lines('cli.log'), helps: () => lines('help.log'), json: (f) => JSON.parse(readFileSync(at(f), 'utf8')),
+    env: { ...LEAKS, HOME: home, PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, USER: 'test', LANG: 'C', CODEX_HOME: at('codex'), XDG_CONFIG_HOME: at('config') } };
+}
+export const alive = (pid) => { try { process.kill(pid, 0); return !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, 'utf8')); } catch { return false; } };
+
+/** settings: the AI part of .env. sb: a sandbox, for the CLIs. */
+export function build(t, { dataDir = tempDir(t), fake = fakeGemini(), apiKey = KEY, settings = { GEMINI_API_KEY: apiKey }, sb, monthlyBudgetUsd = 100, handlers, log = () => {}, timeoutMs = 20_000 } = {}) {
   const files = createFiles(dataDir), db = openDb(path.join(dataDir, 'hair.db'));
-  const gemini = createGemini({ apiKey, fetchImpl: fake.fetch, db, monthlyBudgetUsd });
-  const queue = createQueue({ db, handlers: handlers ?? createHandlers({ db, files, gemini, models: MODELS }), log });
-  return { files, db, gemini, queue, fake, dataDir };
+  const ai = createAi({ config: readAi(settings), db, monthlyBudgetUsd, fetchImpl: fake.fetch, dataDir: files.root, env: sb?.env ?? {}, timeoutMs });
+  const queue = createQueue({ db, handlers: handlers ?? createHandlers({ db, files, ai }), log });
+  return { files, db, ai, queue, fake, sb, dataDir };
 }
 /** The whole app on a loopback port, with a small client that behaves like the phone's browser, cookies included. */
 export async function serve(t, { password, trustProxy, moreHosts = [], log = () => {}, ...opts } = {}) {
   const parts = build(t, opts), hosts = new Set(moreHosts), auth = createAuth({ password });
-  const app = createApp({ ...parts, models: MODELS, auth, hosts, trustProxy, log });
+  const app = createApp({ ...parts, auth, hosts, trustProxy, log });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   const { port } = app.address(), origin = `http://127.0.0.1:${port}`; hosts.add(`127.0.0.1:${port}`);
   parts.queue.open();
@@ -88,8 +109,9 @@ export async function serve(t, { password, trustProxy, moreHosts = [], log = () 
   const settle = () => until(() => parts.db.get("SELECT count(*) n FROM jobs WHERE status IN ('queued','running')").n === 0);
   const cut = async (id) => (await call('GET', '/api/state')).body.renders.find((r) => r.id === id);
   const firstSet = async () => (await call('GET', '/api/state')).body.photo_sets[0];
+  const state = async () => (await call('GET', '/api/state')).body;
   const addSet = async (b = {}) => (await call('POST', '/api/photo-sets', { front: FRONT, ...b })).body;
   const addCut = async (s, b = {}) => (await call('POST', '/api/renders', { photo_set_id: s.id, mode: 'preset', style_key: 'buzz-mid-fade', ...b })).body;
-  return { ...parts, app, port, origin, jar, send, call, settle, cut, firstSet, addSet, addCut };
+  return { ...parts, app, port, origin, jar, send, call, settle, state, cut, firstSet, addSet, addCut };
 }
 export async function until(fn, ms = 10_000) { for (const end = Date.now() + ms; Date.now() < end;) { if (await fn()) return; await new Promise((r) => setTimeout(r, 10)); } throw new Error('waited too long'); }

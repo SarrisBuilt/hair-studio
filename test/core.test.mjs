@@ -8,6 +8,7 @@ import { RESTARTED } from '../src/queue.mjs';
 import { build, dataUrl, fakeGemini, hang, jpeg, tempDir, until } from '../support/helpers.mjs';
 
 const RENDER = { photo_set_id: 'set', mode: 'custom', style_name: 'S', prompt: 'p', options_json: JSON.stringify({ beardMode: 'keep', lockNaturalHair: true, styleGroup: 'mens', quality: 'standard' }) };
+const ROUTE = { route: { mode: 'api', provider: 'gemini', model: 'gemini-3.1-flash-image', base_url: '' } };
 const seed = ({ db, files }, n = 1) => { db.addPhotoSet({ id: 'set', label: 'L', front_path: files.write('photos/set-front.jpg', jpeg()) }); for (let i = 0; i < n; i++) db.addRender({ id: `r${i}`, ...RENDER }); };
 
 test('database: made once, private, keeps rows, enforces links and states', (t) => {
@@ -49,12 +50,12 @@ test('queue: an unexpected error is logged in full and shown in one plain line',
   assert.equal(p.db.render('r0').error, 'Something went wrong on the server. Tap Retry.'); assert.match(logs[0], /secret/); await p.queue.close(); p.db.close();
 });
 test('restart: cut-off jobs fail with a clear line and are not paid for again, waiting ones still run', async (t) => {
-  const dataDir = tempDir(t); let p = build(t, { dataDir, handlers: {} }); seed(p, 3); for (const id of ['r0', 'r1', 'r2']) p.db.addJob('render', id);
+  const dataDir = tempDir(t); let p = build(t, { dataDir, handlers: {} }); seed(p, 3); for (const id of ['r0', 'r1', 'r2']) p.db.addJob('render', id, ROUTE);
   const [a, b] = p.db.all('SELECT id FROM jobs ORDER BY rowid'); p.db.setJob(a.id, { status: 'running' }); p.db.setRender('r0', { status: 'rendering_front' }); p.db.setJob(b.id, { status: 'running' }); p.db.setRender('r1', { status: 'rendering_side', front_out_path: p.files.write('renders/r1-front.jpg', jpeg()) }); p.db.close();
   p = build(t, { dataDir }); p.queue.open(); assert.deepEqual([p.db.render('r0').status, p.db.render('r0').error], ['failed', RESTARTED]); assert.deepEqual([p.db.render('r1').status, p.db.render('r1').error], ['done', `Side view: ${RESTARTED}`]);
   await until(() => p.db.render('r2').status === 'done'); assert.equal(p.fake.calls.length, 1); await p.queue.close(); p.db.close();
 });
 test('shutdown stops a running call, says so, and keeps its reservation', async (t) => {
-  const fake = fakeGemini(), p = build(t, { fake }); fake.answer = (call, init) => hang(call.url, init); seed(p); p.db.addJob('render', 'r0'); p.queue.open(); await until(() => fake.calls.length); await p.queue.close();
+  const fake = fakeGemini(), p = build(t, { fake }); fake.answer = (call, init) => hang(call.url, init); seed(p); p.db.addJob('render', 'r0', ROUTE); p.queue.open(); await until(() => fake.calls.length); await p.queue.close();
   assert.equal(p.db.render('r0').error, RESTARTED); assert.equal(p.db.get('SELECT status FROM spend_events').status, 'reserved'); p.db.close();
 });

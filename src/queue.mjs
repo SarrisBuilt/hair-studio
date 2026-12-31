@@ -1,4 +1,4 @@
-// The job list, kept in SQLite so a restart loses nothing. Two Gemini jobs run at a time, oldest first.
+// The job list, kept in SQLite so a restart loses nothing. Two jobs run at a time, oldest first.
 import { publicMessage } from './errors.mjs';
 
 export const RESTARTED = 'Server restarted; tap Retry.';
@@ -40,7 +40,7 @@ export function createQueue({ db, handlers, limit = 2, log = console.error }) {
   return {
     pump,
     running: () => running.size,
-    /** After a restart, a run that was cut off has failed: Gemini may have billed it, so it is not sent again by itself. */
+    /** After a restart, a run that was cut off has failed: it may have been billed, so it is not sent again by itself. */
     open() {
       for (const job of db.all("SELECT * FROM jobs WHERE status = 'running'")) finish(job, RESTARTED);
       open = true; pump();

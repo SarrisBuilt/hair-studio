@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hair Studio: try haircuts on your own face</title>
-<meta name="description" content="Preview 38 men's and women's styles on your own selfie. Open source, self-hosted, and runs on your own Gemini API key with zero npm dependencies.">
+<meta name="description" content="Preview 38 men's and women's styles on your own selfie. Open source, self-hosted, and runs on your own API key or a subscription you already have, with zero npm dependencies.">
 <meta name="theme-color" content="#0a0a0d">
 <meta name="color-scheme" content="dark">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://hairstudio.sarrisbuilt.com/">
 <meta property="og:title" content="Hair Studio: try haircuts on your own face">
-<meta property="og:description" content="Preview 38 men's and women's styles on your own selfie. Open source, self-hosted, and runs on your own Gemini API key with zero npm dependencies.">
+<meta property="og:description" content="Preview 38 men's and women's styles on your own selfie. Open source, self-hosted, and runs on your own API key or a subscription you already have, with zero npm dependencies.">
 <link rel="canonical" href="https://hairstudio.sarrisbuilt.com/">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -47,9 +47,9 @@
   <section class="hero" aria-labelledby="hero-title">
     <div class="wrap hero-grid">
       <div class="hero-intro">
-        <p class="kicker">OPEN SOURCE · SELF-HOSTED · BYOK</p>
+        <p class="kicker">OPEN SOURCE · SELF-HOSTED · YOUR KEY OR YOUR PLAN</p>
         <h1 id="hero-title">TRY HAIRCUTS ON YOUR OWN FACE.</h1>
-        <p class="lede">Preview 38 men's and women's styles on your own selfie, with face-shape analysis, front and side views, and a barber card you can read at the chair. Runs locally on your own Gemini API key with zero npm dependencies.</p>
+        <p class="lede">Preview 38 men's and women's styles on your own selfie, with face-shape analysis, front and side views, and a barber card you can read at the chair. Runs locally on your own API key, or through a subscription CLI you are already signed in to, with zero npm dependencies.</p>
         <div class="cta-row">
           <a class="btn btn-mint" href="#quickstart">Run in 2 minutes</a>
           <a class="btn btn-line" href="https://github.com/SarrisBuilt/hair-studio" target="_blank" rel="noopener noreferrer">View on GitHub</a>
@@ -150,7 +150,7 @@
         <li>~$0.07 / cut</li>
         <li>Node 24 or Docker</li>
         <li>MIT License</li>
-        <li>Stored locally, sent only to Gemini</li>
+        <li>Stored locally, sent only to the AI you choose</li>
       </ul>
     </div>
   </section>
@@ -203,8 +203,8 @@
   <section class="section" id="pricing" aria-labelledby="pricing-title">
     <div class="wrap">
       <p class="kicker">TRANSPARENT BYOK PRICING</p>
-      <h2 class="title" id="pricing-title">PAY GOOGLE PENNIES, NOT A SUBSCRIPTION.</h2>
-      <p class="intro">No account, no markup, no recurring fee. You plug in your own Gemini API key and pay Google directly. Estimates as of 2026-12-27 from Google's price list:</p>
+      <h2 class="title" id="pricing-title">PAY PENNIES, OR USE THE PLAN YOU HAVE.</h2>
+      <p class="intro">No Hair Studio account, no markup, no fee. With your own Gemini API key you pay Google directly, at the estimates below (as of 2026-12-27, from Google's price list). With the Antigravity CLI signed in to your Google plan, pictures count against that plan's limits instead, and the app tracks no cost.</p>
 
       <div class="pricing-grid">
         <div>
@@ -220,11 +220,12 @@
               <tr role="row"><th role="rowheader" scope="row">Face analysis or barber card</th><td role="cell" class="unit">gemini-3.5-flash-lite</td><td role="cell" class="cost">&lt; $0.01</td></tr>
             </tbody>
           </table>
+          <p class="footnote">The analysis and the barber card also run on OpenAI, Anthropic, any OpenAI-compatible server, or the Antigravity, Claude and Codex CLIs. Pictures need Google's Nano Banana models.</p>
           <p class="footnote">A cut with a side view is two pictures. Tweaks render new pictures in the same quality tier.</p>
         </div>
         <aside class="cap" aria-labelledby="cap-title">
           <h3 id="cap-title">Built-in monthly safety cap</h3>
-          <p><code>MONTHLY_BUDGET_USD</code> defaults to $10/month and stops new calls once the app's local estimate hits the cap. It errs on the high side by reserving cost before each call.</p>
+          <p><code>MONTHLY_BUDGET_USD</code> defaults to $10/month and stops new API calls once the app's local estimate hits the cap. It errs on the high side by reserving cost before each call.</p>
           <p class="caveat">Local estimates do not track other uses of your key or small model thinking charges. Set a hard spend cap in Google Cloud / AI Studio billing as well.</p>
         </aside>
       </div>
@@ -236,7 +237,7 @@
       <div class="quick-head">
         <p class="kicker">SELF-HOST IN TWO MINUTES</p>
         <h2 class="title" id="quickstart-title">ZERO NPM DEPENDENCIES. JUST NODE 24 OR DOCKER.</h2>
-        <p class="intro">Requires a Gemini API key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> with billing enabled (image models have no free tier).</p>
+        <p class="intro">Requires a Gemini API key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> with billing enabled (image models have no free tier), or the Antigravity CLI signed in to your Google plan.</p>
       </div>
 
       <div class="terminal">
@@ -254,7 +255,7 @@
 cd hair-studio
 cp .env.example .env</code></pre>
           </div>
-          <p class="panel-label">2. Put your key in <code>GEMINI_API_KEY</code> inside <code>.env</code>, then start the server:</p>
+          <p class="panel-label">2. In <code>.env</code>, fill in <code>GEMINI_API_KEY</code>, or set <code>IMAGE_PROVIDER=agy</code> to use your plan. Then start the server:</p>
           <div class="code">
             <div class="code-bar"><span>Run</span><button type="button" class="copy"><span class="copy-text">Copy</span><span class="vh"> start command</span></button></div>
 <pre tabindex="0"><code>npm start</code></pre>
@@ -263,7 +264,7 @@ cp .env.example .env</code></pre>
         </div>
 
         <div class="panel" role="tabpanel" id="panel-docker" aria-labelledby="tab-docker" hidden>
-          <p class="panel-label">Containers listen on the network, so <code>APP_PASSWORD</code> and <code>ALLOWED_HOSTS</code> are required.</p>
+          <p class="panel-label">For API keys; subscription CLIs need Node on your own machine. Containers listen on the network, so <code>APP_PASSWORD</code> and <code>ALLOWED_HOSTS</code> are required.</p>
           <div class="code">
             <div class="code-bar"><span>1. Clone</span><button type="button" class="copy"><span class="copy-text">Copy</span><span class="vh"> Docker clone commands</span></button></div>
 <pre tabindex="0"><code>git clone https://github.com/SarrisBuilt/hair-studio.git
@@ -313,8 +314,8 @@ ALLOWED_HOSTS=192.168.1.50:3032</code></pre>
           <p>Your selfies, renders, and SQLite database stay in <code>./data</code> on your machine. Zero analytics, zero third-party app server.</p>
         </div>
         <div>
-          <h3>Direct to Gemini</h3>
-          <p>Only the photos needed for a render, analysis, or chair card are sent directly to Google's Gemini API under your own key.</p>
+          <h3>Direct to your provider</h3>
+          <p>Only the photos needed for a job are sent: to Google for a render, and to the provider you chose for an analysis or chair card.</p>
         </div>
         <div>
           <h3>Clean deletion</h3>
@@ -338,7 +339,7 @@ ALLOWED_HOSTS=192.168.1.50:3032</code></pre>
         <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>
       </p>
     </div>
-    <p class="footer-quiet">Not affiliated with or endorsed by Google.</p>
+    <p class="footer-quiet">Not affiliated with or endorsed by Google, OpenAI or Anthropic.</p>
   </div>
 </footer>
 

@@ -1,47 +1,15 @@
-// The only file that talks to Google: two kinds of call to the Gemini REST API, on the user's own key, each one
-// counted against the monthly limit before it is sent.
-import { existsSync, readFileSync } from 'node:fs';
-import { AppError } from './errors.mjs';
+// Google by API key: two kinds of call to the Gemini REST API, on the user's own key, each one counted against the
+// monthly limit before it is sent.
+import { RELOAD } from './ai-config.mjs';
+import { AppError, redact } from './errors.mjs';
 import { checkRender } from './files.mjs';
-import { AS_OF, actualTextUsd, estimateTextUsd, imageUsd } from './pricing.mjs';
+import { actualTextUsd, estimateTextUsd, imageUsd } from './pricing.mjs';
+import { createSpend } from './spend.mjs';
 
 const BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAX_OUT = 4096;
 /** Google stopped this answer on purpose. Whatever came with it is not to be used. */
 const WITHHELD = ['SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'IMAGE_SAFETY', 'IMAGE_PROHIBITED_CONTENT', 'IMAGE_RECITATION'];
-/** .env is read once, at the start, so a change to it needs one of these. */
-const RELOAD = 'restart Hair Studio (in Docker, recreate the container)';
-export const NOT_CONFIGURED = `Add GEMINI_API_KEY to .env, then ${RELOAD} to start rendering.`;
-
-const ENV_LINE = /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=(.*)$/s;
-const SINGLE = /^'([^']*)'[ \t]*(?:#.*)?$/s, DOUBLE = /^"((?:[^"\\]|\\.)*)"[ \t]*(?:#.*)?$/s;
-const ESCAPES = { n: '\n', r: '\r', t: '\t', '"': '"', '\\': '\\' };
-/**
- * The text of a .env file as { KEY: value }. Not node:util's parseEnv: that one reads "KEY=   " as the whole next line.
- * One line, one value: a value never reaches into the next line. Blank lines, # lines and malformed lines are skipped.
- *   KEY=plain # note     outer spaces go, and so does a # with a space or tab before it; abc#123 stays whole
- *   KEY='as $is #1'      exactly what is between the quotes; Docker Compose can refuse one that ends in a backslash
- *   KEY="a\tb"           the same, but \n \r \t \" \\ are expanded; $ is never replaced
- * After a closing quote only a # note may follow. "export " in front of the key is allowed.
- */
-export function parseDotEnv(text) {
-  const out = Object.create(null); // so a key named __proto__ is a key like any other
-  for (const line of text.replace(/^\uFEFF/, '').split(/\r\n?|\n/)) {
-    const [, key, rest] = ENV_LINE.exec(line) ?? []; if (!key) continue;
-    const value = rest.replace(/^[ \t]+/, '');
-    if (value[0] === "'") { const m = SINGLE.exec(value); if (m) out[key] = m[1]; }
-    else if (value[0] === '"') { const m = DOUBLE.exec(value); if (m) out[key] = m[1].replace(/\\([nrt"\\])/g, (_, c) => ESCAPES[c]); }
-    else out[key] = rest.replace(/[ \t]#.*$/s, '').replace(/^[ \t]+|[ \t]+$/g, '');
-  }
-  return out;
-}
-
-/** Reads a .env file into env. A variable that is already set is never replaced. */
-export function loadDotEnv(file, env = process.env) {
-  if (!existsSync(file)) return;
-  for (const [k, value] of Object.entries(parseDotEnv(readFileSync(file, 'utf8')))) if (!Object.hasOwn(env, k)) Object.defineProperty(env, k, { value, enumerable: true, writable: true, configurable: true });
-}
-
 /** Google's refusal in words that say what to do. `detail` is for the server log and must already be free of the key. */
 function classify(status, data, detail, model) {
   const said = `${data?.error?.status ?? ''} ${data?.error?.message ?? ''} ${JSON.stringify(data?.error?.details ?? '')}`;
@@ -60,21 +28,12 @@ function classify(status, data, detail, model) {
 }
 
 export function createGemini({ apiKey, fetchImpl = globalThis.fetch, db, monthlyBudgetUsd = 10, now = () => new Date() }) {
-  const redact = (s) => (apiKey ? String(s).replaceAll(apiKey, '<redacted>') : String(s));
-  const fail = (status, message, code, detail) => Object.assign(new AppError(status, message, code), detail ? { detail: redact(detail) } : {});
-  const month = () => now().toISOString().slice(0, 7);
-
-  /** Checks the limit and writes the reservation in one transaction, so two calls at once cannot both take the last of it. */
-  const reserve = (kind, model, est_usd) => db.tx(() => {
-    const m = month();
-    if (monthlyBudgetUsd > 0 && db.monthSpend(m) + est_usd > monthlyBudgetUsd + 1e-9) throw fail(429, `Monthly local budget limit reached. Raise MONTHLY_BUDGET_USD in .env, then ${RELOAD}.`, 'budget_limit');
-    return db.addSpend({ month: m, kind, model, est_usd }).id;
-  });
+  const spending = createSpend({ db, monthlyBudgetUsd, now }), clean = (s) => redact(s, apiKey ? [apiKey] : []);
+  const fail = (status, message, code, detail) => Object.assign(new AppError(status, message, code), detail ? { detail: clean(detail) } : {});
 
   async function call({ kind, model, estUsd, actualUsd, prompt, images, generationConfig, signal, timeoutMs }) {
-    if (!apiKey) throw fail(503, NOT_CONFIGURED, 'not_configured');
     if (signal?.aborted) throw fail(499, 'Stopped.', 'stopped');
-    const spend = reserve(kind, model, estUsd);
+    const spend = spending.reserve(kind, model, estUsd);
     const timeout = AbortSignal.timeout(timeoutMs);
     let res, text;
     // From here on, a call without a clear answer keeps its reservation: Google may have done the work and may bill it.
@@ -95,19 +54,16 @@ export function createGemini({ apiKey, fetchImpl = globalThis.fetch, db, monthly
     try { data = JSON.parse(text); } catch { /* a proxy's error page, or a cut-off answer */ }
     const isJson = data !== null && typeof data === 'object';
     if (!res.ok) {
-      if (res.status >= 400 && res.status < 500 && isJson) db.setSpend(spend, { status: 'released', actual_usd: 0 }); // refused before any work was done
-      throw classify(res.status, data, redact(`HTTP ${res.status}: ${data?.error?.message ?? text.slice(0, 300)}`), model);
+      if (res.status >= 400 && res.status < 500 && isJson) spending.settle(spend, 'released', 0); // refused before any work was done
+      throw classify(res.status, data, clean(`HTTP ${res.status}: ${data?.error?.message ?? text.slice(0, 300)}`), model);
     }
     if (!isJson) throw fail(502, 'Gemini gave an answer this app could not read. Tap Retry.', 'provider', 'the answer was not JSON');
-    db.setSpend(spend, { status: 'settled', actual_usd: actualUsd(data) });
+    spending.settle(spend, 'settled', actualUsd(data));
     const candidate = data.candidates?.[0], blockReason = data.promptFeedback?.blockReason, finishReason = candidate?.finishReason;
     return { finishReason, why: `blockReason ${blockReason ?? 'none'}, finishReason ${finishReason ?? 'none'}`, parts: blockReason || WITHHELD.includes(finishReason) ? [] : (candidate?.content?.parts ?? []).filter((p) => !p.thought) };
   }
 
   return {
-    configured: !!apiKey,
-    budget: () => ({ spent_usd: Math.round(db.monthSpend(month()) * 1e4) / 1e4, limit_usd: monthlyBudgetUsd, as_of: AS_OF }),
-
     /** A question about pictures. Resolves to the text of the answer, which should be JSON; the caller checks it. */
     async askJson({ model, prompt, images = [], signal, timeoutMs = 90_000 }) {
       const estUsd = estimateTextUsd(model, prompt.length, images.length, MAX_OUT, now());

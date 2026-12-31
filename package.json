@@ -1,7 +1,7 @@
 {
   "name": "hair-studio",
-  "version": "1.0.0",
-  "description": "Self-hosted haircut try-on for your phone, on your own Gemini API key. No npm dependencies.",
+  "version": "1.1.0",
+  "description": "Self-hosted haircut try-on for your phone, on your own API key or a subscription you already have. No npm dependencies.",
   "license": "MIT",
   "type": "module",
   "engines": { "node": ">=24" },

@@ -1,5 +1,7 @@
 // The settings, read once at startup. Anything unsafe or unreadable stops the server here, with what to change.
+// AI settings are the exception (ai-config.mjs): a mistake there turns only that part off, with a message.
 import { fileURLToPath } from 'node:url';
+import { readAi } from './ai-config.mjs';
 
 export class ConfigError extends Error {}
 
@@ -45,8 +47,7 @@ ALLOW_UNAUTHENTICATED_LAN=1 skips the password: anyone who can reach this addres
   return {
     host, port, password, trustProxy, monthlyBudgetUsd,
     hosts: allowedHosts(host, port, extra),
-    apiKey: val('GEMINI_API_KEY'),
-    models: { text: val('TEXT_MODEL', 'gemini-3.5-flash-lite'), standard: val('IMAGE_MODEL', 'gemini-3.1-flash-image'), pro: val('IMAGE_MODEL_PRO', 'gemini-3-pro-image') },
+    ai: readAi(env),
     dataDir: val('DATA_DIR', fileURLToPath(new URL('../data/', import.meta.url))),
   };
 }

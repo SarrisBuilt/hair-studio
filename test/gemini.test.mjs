@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { openDb } from '../src/db.mjs';
-import { createGemini, loadDotEnv, parseDotEnv as parseRaw } from '../src/gemini.mjs';
+import { loadDotEnv, parseDotEnv as parseRaw } from '../src/dotenv.mjs';
+import { createGemini } from '../src/gemini.mjs';
 import { AS_OF, actualTextUsd, estimateTextUsd, imageUsd } from '../src/pricing.mjs';
 import { KEY, USAGE, errorAnswer, hang, imageAnswer, jpeg, tempDir, textAnswer } from '../support/helpers.mjs';
 
@@ -82,14 +83,14 @@ test('.env.example: every line is read, and its quoting advice is true', () => {
 });
 
 test('askJson: the request, the answer without the thinking, and the settled price', async (t) => {
-  const { gemini, sent, rows } = client(t, () => textAnswer('{"a":1}'));
+  const { gemini, sent, rows, db } = client(t, () => textAnswer('{"a":1}'));
   assert.equal(await gemini.askJson(question), '{"a":1}');
   const [{ url, init, body }] = sent;
   assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'); assert.ok(!url.includes(KEY));
   assert.deepEqual([init.method, init.redirect, init.headers['x-goog-api-key'], init.headers['Content-Type']], ['POST', 'error', KEY, 'application/json']);
   assert.deepEqual(body, { contents: [{ role: 'user', parts: [{ inlineData: photo()[0] }, { text: 'what is this' }] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 4096 } });
   const [row] = rows(); assert.deepEqual([row.status, row.kind, row.model], ['settled', 'text', 'gemini-3.5-flash-lite']); near(row.actual_usd, (USAGE.promptTokenCount * 0.3 + 600 * 2.5) / 1e6); assert.ok(row.est_usd > row.actual_usd);
-  near(gemini.budget().spent_usd, Math.round(row.actual_usd * 1e4) / 1e4);
+  near(db.monthSpend(row.month), row.actual_usd);
 });
 
 test('renderImage: the request, pictures before words, and bytes that were checked', async (t) => {
@@ -133,8 +134,8 @@ test('only a clear refusal gives the reservation back', async (t) => {
     ['reserved', () => { throw new TypeError('fetch failed'); }], ['reserved', () => new Response(new ReadableStream({ start(c) { c.error(new Error('cut off')); } }))],
   ];
   for (const [status, answer] of cases) {
-    const { gemini, rows } = client(t, answer), e = await failure(gemini.renderImage(draw)), [row] = rows();
-    assert.equal(row.status, status, String(answer)); assert.equal(row.actual_usd, status === 'released' ? 0 : null); near(gemini.budget().spent_usd, status === 'released' ? 0 : DRAW_USD); assert.ok(e.message.length > 20 && e.status);
+    const { gemini, rows, db } = client(t, answer), e = await failure(gemini.renderImage(draw)), [row] = rows();
+    assert.equal(row.status, status, String(answer)); assert.equal(row.actual_usd, status === 'released' ? 0 : null); near(db.monthSpend(row.month), status === 'released' ? 0 : DRAW_USD); assert.ok(e.message.length > 20 && e.status);
   }
 });
 test('a call that takes too long or is stopped keeps its reservation', async (t) => {
@@ -163,9 +164,9 @@ test('a call without an answer counts against the limit, a refused one does not,
   const c = client(t, () => answer(), { monthlyBudgetUsd: DRAW_USD, now: () => when });
   for (let i = 0; i < 3; i++) await failure(c.gemini.renderImage(draw)); assert.equal(c.sent.length, 3);
   answer = () => errorAnswer(500, 'no'); await failure(c.gemini.renderImage(draw)); assert.equal((await failure(c.gemini.renderImage(draw))).code, 'budget_limit'); assert.equal(c.sent.length, 4);
-  when = new Date('2027-01-01T00:01:00Z'); assert.equal(c.gemini.budget().spent_usd, 0); answer = () => imageAnswer(); await c.gemini.renderImage(draw); assert.deepEqual(c.rows().map((r) => r.month).slice(-2), ['2026-12', '2027-01']);
+  when = new Date('2027-01-01T00:01:00Z'); assert.equal(c.db.monthSpend('2027-01'), 0); answer = () => imageAnswer(); await c.gemini.renderImage(draw); assert.deepEqual(c.rows().map((r) => r.month).slice(-2), ['2026-12', '2027-01']);
 });
-test('a limit of zero means no limit', async (t) => { const c = client(t, () => imageAnswer(), { monthlyBudgetUsd: 0 }); for (let i = 0; i < 3; i++) await c.gemini.renderImage({ ...draw, model: 'unknown' }); assert.equal(c.sent.length, 3); assert.equal(c.gemini.budget().limit_usd, 0); });
+test('a limit of zero means no limit', async (t) => { const c = client(t, () => imageAnswer(), { monthlyBudgetUsd: 0 }); for (let i = 0; i < 3; i++) await c.gemini.renderImage({ ...draw, model: 'unknown' }); assert.equal(c.sent.length, 3); });
 
 test('the key is in no error, whatever Google or the network says', async (t) => {
   for (const answer of [() => errorAnswer(400, `key ${KEY} is bad ${KEY}`), () => errorAnswer(500, KEY), () => new Response(`<p>${KEY}</p>`, { status: 502 }), () => { throw new Error(`connect ${KEY}`); }, () => { throw KEY; }]) {
@@ -198,4 +199,3 @@ test('a 429 is about billing only when the quota is zero', async (t) => {
   assert.equal((await failure(client(t, () => errorAnswer(503, 'billing backend is down')).gemini.renderImage(draw))).code, 'provider');
 });
 test('a wrong model name says to restart after the change', async (t) => { const e = await failure(client(t, () => errorAnswer(404, 'x')).gemini.renderImage(draw)); assert.equal(e.code, 'bad_model'); assert.match(e.message, /\.env, then restart.*Docker/); });
-test('without a key nothing is sent and nothing is reserved', async (t) => { const c = client(t, () => imageAnswer(), { apiKey: '' }); assert.equal(c.gemini.configured, false); assert.equal((await failure(c.gemini.askJson(question))).code, 'not_configured'); assert.deepEqual([c.sent.length, c.rows().length], [0, 0]); });

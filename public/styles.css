@@ -129,8 +129,10 @@ h2{font-size:18px;line-height:1.25;font-weight:700;letter-spacing:-.01em}
 .shot.mini{width:96px;flex:none}
 .steal{display:flex;gap:14px;margin-top:12px;align-items:center}.stack{display:grid;gap:8px;flex:1}
 .field{display:block;margin:0 0 12px}.field>span:not(.sr){display:block;font-size:14px;color:var(--mute);margin-bottom:5px}
-.field input,.field textarea,.row input{width:100%;min-height:48px;padding:12px;border-radius:12px;border:1px solid var(--field-line);background:var(--bg)}
+.field input,.field textarea,.field select,.row input{width:100%;min-height:48px;padding:12px;border-radius:12px;border:1px solid var(--field-line);background:var(--bg)}
 textarea{resize:vertical;display:block}
+.field select{text-overflow:ellipsis}
+#textAi .field,#imageModelRow{margin:12px 0 0}#textAi .seg{margin-top:0}
 ::placeholder{color:var(--mute-2);opacity:1}
 #customForm h2{margin-bottom:10px}
 
@@ -218,7 +220,7 @@ textarea{resize:vertical;display:block}
 .note{padding:12px 14px;margin-top:12px;border-radius:12px;background:var(--panel);border:1px solid var(--line);font-size:14px}
 .note .btn{margin-top:10px}
 .note.bad{border-color:var(--red-line)}
-.setup{margin:0 0 14px;border-color:var(--accent-line)}.setup b{display:block;font-size:16px;margin-bottom:2px}.setup a{color:var(--accent)}
+.setup{margin:0 0 14px;border-color:var(--accent-line)}.setup b{display:block;font-size:16px;margin-bottom:2px}.setup a{color:var(--accent)}.setup ul{margin:8px 0;padding-left:18px;display:grid;gap:6px}.setup li b{display:inline;font-size:inherit}
 code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.93em;color:var(--accent)}
 .login{z-index:15;animation:none;display:grid;place-items:center;padding:16px}.login .panel{width:100%;max-width:400px}.login h2{margin-bottom:14px}.login .err{margin:0 0 12px}
 

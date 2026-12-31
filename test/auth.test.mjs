@@ -12,8 +12,8 @@ const PASSWORD = 'correct horse', LAN = '192.168.1.50';
 const refused = (env, words) => assert.throws(() => readConfig(env), (e) => { assert.match(e.message, words); return true; }, JSON.stringify(env));
 
 test('settings: the defaults are this computer only, without a password', () => {
-  const c = readConfig({}); assert.deepEqual([c.host, c.port, c.password, c.trustProxy, c.monthlyBudgetUsd, c.apiKey], ['127.0.0.1', 3032, '', false, 10, '']);
-  assert.deepEqual([...c.hosts], ['127.0.0.1:3032', 'localhost:3032', '[::1]:3032']); assert.deepEqual(c.models, { text: 'gemini-3.5-flash-lite', standard: 'gemini-3.1-flash-image', pro: 'gemini-3-pro-image' });
+  const c = readConfig({}); assert.deepEqual([c.host, c.port, c.password, c.trustProxy, c.monthlyBudgetUsd], ['127.0.0.1', 3032, '', false, 10]);
+  assert.deepEqual([...c.hosts], ['127.0.0.1:3032', 'localhost:3032', '[::1]:3032']); assert.deepEqual([c.ai.text.state, c.ai.image.state], ['disabled', 'disabled']);
   for (const HOST of ['localhost', '::1', '[::1]', ' 127.0.0.1 ', '']) assert.equal(readConfig({ HOST }).hosts.size, 3, HOST);
 });
 test('settings: nothing opens to a network without a password and a list of names', () => {

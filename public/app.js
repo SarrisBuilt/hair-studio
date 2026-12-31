@@ -13,9 +13,9 @@ const FIELDS_MENS = [['barber_script', 'Say this to your barber'], ['summary', '
 const FIELDS_WOMENS = [['barber_script', 'Say this to your stylist'], ['summary', 'The cut'], ['sides_and_back', 'Length and perimeter'], ['fade_or_taper', 'Layers and weight'], ['top_length_and_texture', 'Bangs and face framing'], ['hairline_and_neck', 'Parting and hairline'], ['styling_product', 'Product'], ['daily_routine', 'Styling routine']];
 const CATS = [['all', 'All'], ['ai', 'AI Picks'], ['short', 'Short'], ['medium', 'Medium'], ['long', 'Long'], ['wildcard', 'Wildcard']];
 
-const EMPTY = { active_jobs: 0, configured: true, budget: null, image_usd: null, photo_sets: [], renders: [] };
+const EMPTY = { active_jobs: 0, configured: true, ai: null, budget: null, image_usd: null, photo_sets: [], renders: [] };
 let state = EMPTY, styles = [], tweaks = {}, loaded = false, auth = null;
-const ui = { tab: store.get('tab') || 'photos', theme: store.get('theme') === 'light' ? 'light' : 'dark', set: store.get('set'), cat: 'all', fav: false, beard: 'keep', quality: store.get('quality') === 'pro' ? 'pro' : 'standard', angle: 'front', detail: null, barber: false, picked: {}, sending: new Set() };
+const ui = { tab: store.get('tab') || 'photos', theme: store.get('theme') === 'light' ? 'light' : 'dark', set: store.get('set'), cat: 'all', fav: false, beard: 'keep', quality: store.get('quality') === 'pro' ? 'pro' : 'standard', angle: 'front', detail: null, barber: false, picked: {}, saved: {}, sending: new Set() };
 /** Sets 'dark' or 'light' on the page and the browser's own bars. The button shows the theme it switches to. */
 function applyTheme(t) {
   const light = t === 'light', b = $('#themeBtn'), label = `Switch to ${light ? 'dark' : 'light'} theme`;
@@ -35,10 +35,28 @@ const picksOf = (s) => (s?.analysis && pickedGroup(s) === modeOf(s) ? s.analysis
 const GROUP_NAME = { mens: "men's", womens: "women's" };
 const setRenders = () => state.renders.filter((r) => r.photo_set_id === currentSet()?.id);
 const byId = (id) => state.renders.find((r) => r.id === id);
-/** Buttons that call Gemini are off until the server has a key. */
-const off = () => (state.configured ? '' : ' disabled');
+// ---- who does the AI work: kind is 'text' (analysis, notes) or 'image' (pictures) ----
+const recall = (k) => ui.saved[k] ?? store.get(k), remember = (k, v) => { ui.saved[k] = v; store.set(k, v); };
+const layerOf = (kind) => state.ai?.[kind] ?? { state: state.configured === false ? 'disabled' : 'ready', mode: null, modes: [], sources: {}, error: null };
+const works = (kind) => layerOf(kind).state === 'ready';
+/** 'api' or 'subscription': the one picked on this device, else the one the server starts with. A pick the server no longer has stays the pick: who pays never changes by itself. */
+const modeFor = (kind) => recall(`${kind}Mode`) || layerOf(kind).mode;
+/** The source in use, or null when it is not there. */
+const sourceOf = (kind) => { const l = layerOf(kind), m = modeFor(kind); return l.modes.includes(m) ? l.sources[m] : null; };
+const modelKey = (kind, s) => `${kind}Model:${s.mode}:${s.provider}`;
+/** The model picked for that source, or null. For pictures only one beside Standard and Pro: those two are the quality buttons. */
+const pickedModel = (kind) => { const s = sourceOf(kind), m = s && recall(modelKey(kind, s)); return m && ![s.standardModel, s.proModel].includes(m) ? m : null; };
+/** What goes along with a request, so that it runs on what the screen shows. A pick that is gone goes along too, and the server turns it away. */
+function choice(kind) {
+  const s = sourceOf(kind), m = pickedModel(kind); if (!s) return layerOf(kind).modes.length ? { [`${kind}_mode`]: modeFor(kind) } : {};
+  return kind === 'text' ? { text_mode: s.mode, text_model: m ?? s.model } : { image_mode: s.mode, ...(m ? { image_model: m } : {}) };
+}
+/** Buttons that need the AI are off until the server has a source for it. */
+const off = (kind) => (works(kind) ? '' : ' disabled');
 const locked = () => !!auth?.auth_required && !auth.authenticated;
-const price = (quality) => (state.image_usd ? ` (~$${state.image_usd[quality].toFixed(2)})` : '');
+const modelFor = (s, quality) => (quality === 'pro' ? s.proModel : s.standardModel);
+/** Nothing on a subscription: what a picture uses there is not known here. */
+const price = (model) => { const usd = sourceOf('image')?.usd?.[model]; return usd ? ` (~$${usd.toFixed(2)})` : ''; };
 const QUALITY = [['standard', 'Standard'], ['pro', 'Pro']];
 
 function toast(text, bad = false) {
@@ -53,7 +71,7 @@ async function api(method, url, body) {
   try { res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined }); } catch { throw new Error('Cannot reach Hair Studio. Check that it is running and that this device is on the same network.'); }
   const data = await res.json().catch(() => ({}));
   if (data.code === 'auth') { auth = { auth_required: true, authenticated: false }; draw(); } // the session ended
-  if (!res.ok) throw new Error(data.error || 'That did not work. Try again.');
+  if (!res.ok) throw Object.assign(new Error(data.error || 'That did not work. Try again.'), { code: data.code });
   return data;
 }
 let timer = 0, asking = null, offline = false, again = false;
@@ -89,7 +107,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) clear
 async function act(key, fn) {
   if (ui.sending.has(key)) return;
   ui.sending.add(key);
-  try { await fn(); await refresh(); } catch (e) { if (!locked()) toast(e.message, true); } finally { ui.sending.delete(key); }
+  try { await fn(); await refresh(); } catch (e) { if (!locked()) toast(e.message, true); if (e.code === 'ai_choice') refresh(); } finally { ui.sending.delete(key); }
 }
 
 // ---- photos ----
@@ -106,6 +124,8 @@ function showPicked(el, url) { el.classList.toggle('has', !!url); $('img', el)?.
 document.addEventListener('change', async (e) => {
   const t = e.target;
   if (t.id === 'setSelect') { chooseSet(t.value); return; }
+  if (t.id === 'textModel') { remember(modelKey('text', sourceOf('text')), t.value); draw(); return; }
+  if (t.id === 'imageModel') { chooseImageModel(t.value); return; }
   if (t.dataset.pick) {
     const file = t.files[0], setId = currentSet()?.id; t.value = ''; if (!file) return; // the set on screen now: opening the picture takes a moment
     try {
@@ -152,7 +172,7 @@ async function tryOn(what, name) {
   if (!s) { toast('Add a front selfie first', true); go('photos'); return false; }
   let ok = false;
   await act(`try-${JSON.stringify(what).slice(0, 120)}`, async () => {
-    await api('POST', '/api/renders', { photo_set_id: s.id, ...what, options: { lockNaturalHair: $('#optLock').checked, allowGrowOut: $('#optGrow').checked, beardMode: ui.beard, quality: ui.quality, renderSide: $('#optSide').checked } });
+    await api('POST', '/api/renders', { photo_set_id: s.id, ...what, ...choice('image'), options: { lockNaturalHair: $('#optLock').checked, allowGrowOut: $('#optGrow').checked, beardMode: ui.beard, quality: ui.quality, renderSide: $('#optSide').checked } });
     ok = true; toast(`${name} is in the queue`);
   });
   return ok;
@@ -165,7 +185,7 @@ function put(el, html) { if (drawn.get(el) === html) return false; drawn.set(el,
 const pic = (url, alt) => `<div class="shot has"><img src="${esc(url)}" alt="${alt}"></div>`;
 /** Men's or Women's, for the whole photo set. */
 const groupSwitch = (s) => (s ? `<div class="who"><div class="seg" role="radiogroup" aria-label="Men's or women's cuts">${[['mens', "Men's"], ['womens', "Women's"]].map(([k, n]) => `<button type="button" role="radio" data-act="group" data-group="${k}" aria-checked="${s.style_group === k}">${n}</button>`).join('')}</div>${s.style_group === 'auto' ? `<p class="hint">Not set yet, showing ${GROUP_NAME[modeOf(s)]} cuts. Analyze decides from the photo, or tap one.</p>` : ''}</div>` : '');
-const pickCard = (r) => `<button class="pick${r.category === 'wildcard' ? ' wild' : ''}" data-act="pick" data-id="${r.id}"${off()}><b>${esc(r.name)}</b><em>${r.category === 'wildcard' ? 'Wildcard. ' : ''}${esc(r.pitch)}</em><span>${esc(r.why_it_fits)}</span><span class="go">Try it on</span></button>`;
+const pickCard = (r) => `<button class="pick${r.category === 'wildcard' ? ' wild' : ''}" data-act="pick" data-id="${r.id}"${off('image')}><b>${esc(r.name)}</b><em>${r.category === 'wildcard' ? 'Wildcard. ' : ''}${esc(r.pitch)}</em><span>${esc(r.why_it_fits)}</span><span class="go">Try it on</span></button>`;
 
 function drawPhotos(s) {
   $('#newSetTitle').textContent = s ? 'Start a new photo set' : 'Start with a selfie';
@@ -173,7 +193,7 @@ function drawPhotos(s) {
   const a = s.analysis, working = isWorking(s.analysis_status), h = a?.hair_profile, picks = picksOf(s);
   put($('#current'), `<div class="panel"><div class="head"><h2>${esc(s.label)}</h2><button class="link" data-act="del-set">Delete set</button></div>
     <div class="me">${pic(s.front, 'Your front photo')}${s.side ? pic(s.side, 'Your side photo') : `<div class="shot"><label class="btn small ghost">Add a side photo<input type="file" accept="image/*" data-pick="late-side"></label></div>`}</div>${groupSwitch(s)}
-    <button class="btn primary wide${working ? ' spin' : ''}" data-act="analyze"${working ? ' disabled' : off()}>${working ? 'Studying your face...' : a ? 'Analyze again' : 'Analyze My Face &amp; Pick Cuts'}</button>
+    <button class="btn primary wide${working ? ' spin' : ''}" data-act="analyze"${working ? ' disabled' : off('text')}>${working ? 'Studying your face...' : a ? 'Analyze again' : 'Analyze My Face &amp; Pick Cuts'}</button>
     ${s.analysis_status === 'failed' ? `<p class="err">${esc(s.analysis_error)}</p>` : ''}</div>
     ${a ? `<div class="panel"><p class="hint">Your face shape</p><p class="shape">${esc(a.face_shape)}</p><p class="hint">${esc(h.summary)}</p>
       <dl class="facts"><dt>Color</dt><dd>${esc(h.color)}</dd><dt>Texture</dt><dd>${esc(h.texture)}</dd><dt>Density</dt><dd>${esc(h.density)}</dd><dt>Hairline</dt><dd>${esc(h.hairline)}</dd><dt>Length</dt><dd>${esc(h.current_length)}</dd></dl></div>
@@ -187,8 +207,8 @@ function drawTry(s) {
   put($('#cats'), CATS.map(([k, n]) => `<button data-act="cat" data-cat="${k}" aria-pressed="${ui.cat === k}">${n}</button>`).join(''));
   const picks = ['all', 'ai'].includes(ui.cat) ? picksOf(s) : [];
   const cards = styles.filter((x) => x.group === mode && (ui.cat === 'all' || x.category === ui.cat));
-  const html = picks.map((r) => `<button class="style" data-act="pick" data-id="${r.id}"${off()}><span>${r.category === 'wildcard' ? 'AI wildcard' : 'AI pick'}</span><b>${esc(r.name)}</b><span>${esc(r.pitch)}</span></button>`).join('')
-    + cards.map((x) => `<button class="style" data-act="style" data-key="${x.key}"${off()}>${x.icon}<b>${esc(x.name)}</b><span>${esc(x.tagline)}</span></button>`).join('');
+  const html = picks.map((r) => `<button class="style" data-act="pick" data-id="${r.id}"${off('image')}><span>${r.category === 'wildcard' ? 'AI wildcard' : 'AI pick'}</span><b>${esc(r.name)}</b><span>${esc(r.pitch)}</span></button>`).join('')
+    + cards.map((x) => `<button class="style" data-act="style" data-key="${x.key}"${off('image')}>${x.icon}<b>${esc(x.name)}</b><span>${esc(x.tagline)}</span></button>`).join('');
   put($('#styles'), html || `<div class="empty"><b>No ${GROUP_NAME[mode]} AI picks yet</b>${s?.analysis ? 'Analyze again' : 'Analyze your face first'} and six cuts show up here.<br><button class="btn primary small" data-act="tab" data-tab="photos">Go to Photos</button></div>`);
 }
 const starred = (r) => (r.is_favorite ? `<span class="fav">${STAR}</span>` : '');
@@ -206,14 +226,49 @@ function drawBusy() {
   const first = busy.findLast((r) => r.status !== 'queued') ?? busy.at(-1);
   if (first) put(tray, `<span>${esc(first.style_name)}: ${STATUS[first.status].replace('...', '')}${busy.length > 1 ? `, ${busy.length - 1} more` : ''}</span>`);
 }
-/** The parts that stand in the page itself: price strip, setup note, sign-in and the buttons that need a key. */
+const MODES = { subscription: 'Subscription', api: 'API key' };
+const GONE = 'The source picked on this device is not set up on the server any more. Pick one above to go on.';
+/** A model picked earlier and gone since then stays in the menu, marked, until another one is picked. */
+const options = (models, now) => (models.includes(now) ? models : [now, ...models]).map((m) => `<option value="${esc(m)}"${m === now ? ' selected' : ''}>${esc(m)}${models.includes(m) ? '' : ' (not offered any more)'}</option>`).join('');
+const billing = (s, paid) => (s.billing === 'subscription' ? `Runs on the subscription signed in to ${s.label} on the server. What it uses is not tracked here.` : paid);
+function drawSource(kind) {
+  const l = layerOf(kind), now = sourceOf(kind), el = $(`#${kind}Source`);
+  el.hidden = l.modes.length < 2 && !(l.modes.length && !now); // one is enough to choose from when the pick is gone
+  put(el, l.modes.map((m) => `<button type="button" role="radio" data-act="source" data-kind="${kind}" data-mode="${m}" aria-checked="${m === now?.mode}">${MODES[m]}</button>`).join(''));
+}
+/** Source, model and quality, for both kinds of work. */
+function drawAi() {
+  const t = sourceOf('text'), i = sourceOf('image'), extra = pickedModel('image');
+  drawSource('text'); drawSource('image');
+  $('#textAi').hidden = !layerOf('text').modes.length; $('#textModel').disabled = !t;
+  if (t) { const m = pickedModel('text') ?? t.model; put($('#textModel'), options(t.models, m)); $('#textModel').value = m; } else put($('#textModel'), '');
+  $('#textHint').textContent = t ? billing(t, `Runs on your ${t.label} API key.`) : GONE;
+  put($('#quality'), QUALITY.map(([k, n]) => `<button type="button" role="radio" data-act="quality" data-quality="${k}" aria-checked="${!extra && ui.quality === k}">${n}${i ? price(modelFor(i, k)) : ''}</button>`).join(''));
+  $('#imageModelRow').hidden = !extra && !i?.models.some((m) => ![i.standardModel, i.proModel].includes(m));
+  if (i) { const m = extra ?? modelFor(i, ui.quality); put($('#imageModel'), options(i.models, m)); $('#imageModel').value = m; }
+  $('#imageHint').textContent = i ? billing(i, `Estimated price per picture${extra ? `${price(extra)}` : ''}. A side view is a second picture.`) : layerOf('image').modes.length ? GONE : 'A side view is a second picture.';
+}
+/** Standard and Pro are the quality buttons under another name; any other model stands beside them. */
+function chooseImageModel(model) {
+  const s = sourceOf('image'); if (!s) return;
+  if (model === s.standardModel || model === s.proModel) setQuality(model === s.standardModel ? 'standard' : 'pro');
+  else { remember(modelKey('image', s), model); draw(); }
+}
+function setQuality(quality) {
+  const s = sourceOf('image'); ui.quality = quality; store.set('quality', quality);
+  if (s) remember(modelKey('image', s), ''); // back from another model
+  draw();
+}
+/** The parts that stand in the page itself: price strip, setup note, sign-in, the AI choices and the buttons that need them. */
 function drawFixed() {
-  const b = state.budget, usd = (n) => `$${n.toFixed(2)}`;
-  $('#setup').hidden = state.configured;
-  $('#stealGo').disabled = !ui.picked.ref || !state.configured; $('#customGo').disabled = !state.configured;
-  put($('#quality'), QUALITY.map(([k, n]) => `<button type="button" role="radio" data-act="quality" data-quality="${k}" aria-checked="${ui.quality === k}">${n}${price(k)}</button>`).join(''));
+  const b = state.budget, usd = (n) => `$${n.toFixed(2)}`, broken = ['image', 'text'].filter((k) => !works(k));
+  $('#setup').hidden = !broken.length;
+  $('#setupWhy').textContent = broken.map((k) => `${k === 'image' ? 'Pictures' : 'Analysis and notes'}: ${layerOf(k).state === 'invalid' ? layerOf(k).error : 'not set up yet.'}`).join(' ');
+  $('#stealGo').disabled = !ui.picked.ref || !works('image'); $('#customGo').disabled = !works('image');
+  drawAi();
+  const modes = ['text', 'image'].flatMap((k) => layerOf(k).modes), paid = !modes.length || modes.includes('api') || !!b?.spent_usd;
   $('#meter').hidden = !b;
-  if (b) put($('#meter'), `<span title="Estimated by this app from prices of ${esc(b.as_of)}. Your Google bill is what counts.">This month: ${usd(b.spent_usd)}${b.limit_usd ? ` / ${usd(b.limit_usd)}` : ''} est.</span>${auth?.auth_required ? '<button class="link" data-act="signout">Sign out</button>' : ''}`);
+  if (b) put($('#meter'), `${paid ? `<span title="Estimated by this app from prices of ${esc(b.as_of)}. Counts API keys only. Your provider's bill is what counts.">This month: ${usd(b.spent_usd)}${b.limit_usd ? ` / ${usd(b.limit_usd)}` : ''} est.</span>` : '<span>Subscription use is not tracked here.</span>'}${auth?.auth_required ? '<button class="link" data-act="signout">Sign out</button>' : ''}`);
   const shut = locked(), was = $('#login').hidden;
   $('#login').hidden = !shut; for (const s of ['#main', '#nav', '#detail', '#barber']) $(s).inert = shut;
   if (shut && was) $('#password').focus();
@@ -245,14 +300,15 @@ function drawDetail() {
     : `<div class="wait${isBusy(r) ? ' busy' : ''}"><div class="pic"><img src="${esc(base)}" alt="Your photo"></div><p>${esc(isBusy(r) ? STATUS[r.status] : 'No picture yet')}</p></div>`);
   put($('#dInfo'), `${r.side ? `<div class="seg"><button data-act="angle" data-angle="front" aria-pressed="${angle === 'front'}">Front</button><button data-act="angle" data-angle="side" aria-pressed="${angle === 'side'}">Side</button></div>` : ''}
     ${r.front && isBusy(r) ? `<div class="note">${STATUS[r.status]}</div>` : ''}
-    ${r.error ? `<div class="note bad">${esc(r.error)}<br><button class="btn small" data-act="retry"${off()}>Retry</button></div>` : ''}
-    ${r.status === 'done' && !r.error && !r.side && s.side ? `<div class="note">No side view for this cut.<br><button class="btn small" data-act="retry"${off()}>Add side view</button></div>` : ''}
+    ${r.error ? `<div class="note bad">${esc(r.error)}<br><button class="btn small" data-act="retry"${off('image')}>Retry</button></div>` : ''}
+    ${r.status === 'done' && !r.error && !r.side && s.side ? `<div class="note">No side view for this cut.<br><button class="btn small" data-act="retry"${off('image')}>Add side view</button></div>` : ''}
     ${r.tweak ? `<div class="note">Changed: ${esc(r.tweak)}${parent ? `<br><button class="btn small ghost" data-act="open" data-id="${parent.id}">See the version before</button>` : ''}</div>` : r.mode === 'custom' ? `<div class="note">You asked for: ${esc(r.request)}</div>` : ''}`);
   $('#tweakForm').hidden = !r.front;
-  put($('#dChips'), (tweaks[r.style_group] ?? []).map((t) => `<button type="button" data-act="tweak" data-tweak="${esc(t)}"${off()}>${esc(t)}</button>`).join(''));
+  put($('#dChips'), (tweaks[r.style_group] ?? []).map((t) => `<button type="button" data-act="tweak" data-tweak="${esc(t)}"${off('image')}>${esc(t)}</button>`).join(''));
   put($('#dActs'), r.front ? `<button class="btn primary wide" data-act="barber">Show the ${r.style_group === 'womens' ? 'Stylist' : 'Barber'}</button>` : '');
-  $('#tweakGo').disabled = !state.configured;
-  const q = r.options.quality; $('#tweakHint').textContent = `Makes a new ${q === 'pro' ? 'Pro' : 'Standard'} picture${price(q)}${r.options.renderSide ? ' for each view' : ''}.`;
+  $('#tweakGo').disabled = !works('image');
+  const q = r.options.quality, i = sourceOf('image'), extra = pickedModel('image');
+  $('#tweakHint').textContent = `Makes a new ${extra ? '' : q === 'pro' ? 'Pro ' : 'Standard '}picture${extra ? ` with ${extra}` : ''}${i ? price(extra ?? modelFor(i, q)) : ''}${r.options.renderSide ? ' for each view' : ''}.`;
   el.hidden = false;
 }
 const HEX = /^#[0-9A-F]{6}$/i;
@@ -270,7 +326,7 @@ function drawBarber() {
     <div class="pair"><img src="${esc(r.front)}" alt="Front view">${r.side ? `<img src="${esc(r.side)}" alt="Side view">` : ''}</div>
     ${working ? '<p class="est">Writing the notes...</p>' : r.barber_status === 'failed' ? `<p class="err">${esc(r.barber_error ?? 'The notes could not be written.')}</p>` : ''}
     ${n ? `<p class="est">Suggested estimates read from a picture. Confirm them with your ${womens ? 'stylist' : 'barber'}. Tap any line to edit it.</p>${color}${(womens ? FIELDS_WOMENS : FIELDS_MENS).map(line).join('')}` : ''}
-    ${working ? '' : `<button class="btn wide" data-act="notes"${off()}>${n ? 'Write new notes' : 'Write the notes'}</button>`}</div>`);
+    ${working ? '' : `<button class="btn wide" data-act="notes"${off('text')}>${n ? 'Write new notes' : 'Write the notes'}</button>`}</div>`);
   el.hidden = false;
 }
 
@@ -302,22 +358,23 @@ const actions = {
   fav: (d) => { ui.fav = d.fav === '1'; draw(); },
   group: (d) => { const id = currentSet().id; if (currentSet().style_group !== d.group) return act('group', async () => { const s = await api('PATCH', `/api/photo-sets/${id}`, { style_group: d.group }); state.photo_sets = state.photo_sets.map((x) => (x.id === id ? s : x)); draw(); }); },
   beard: (d) => { ui.beard = d.beard; $$('#beard button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.beard === ui.beard))); },
-  quality: (d) => { ui.quality = d.quality; store.set('quality', d.quality); drawFixed(); },
+  quality: (d) => setQuality(d.quality),
+  source: (d) => { remember(`${d.kind}Mode`, d.mode); draw(); },
   signout: () => act('signout', async () => { await api('POST', '/api/auth/logout'); signedOut(); }),
   style: (d) => tryOn({ mode: 'preset', style_key: d.key }, styles.find((s) => s.key === d.key).name),
   pick: (d) => tryOn({ mode: 'ai_pick', pick_id: d.id }, picksOf(currentSet()).find((r) => r.id === d.id).name),
   steal: async () => { if (ui.picked.ref && await tryOn({ mode: 'steal', ref: ui.picked.ref }, 'Stolen cut')) { delete ui.picked.ref; showPicked($('#refShot'), null); drawFixed(); } },
-  analyze: () => act('analyze', () => api('POST', `/api/photo-sets/${currentSet().id}/analyze`, {})),
+  analyze: () => act('analyze', () => api('POST', `/api/photo-sets/${currentSet().id}/analyze`, choice('text'))),
   open: (d) => openCut(d.id),
   back: () => history.back(),
   angle: (d) => { ui.angle = d.angle; draw(); },
   star: () => act('star', () => api('PATCH', `/api/renders/${ui.detail}`, { is_favorite: !byId(ui.detail).is_favorite })),
-  retry: () => act('retry', () => api('POST', `/api/renders/${ui.detail}/retry`, {})),
+  retry: () => act('retry', () => api('POST', `/api/renders/${ui.detail}/retry`, choice('image'))),
   tweak: (d) => sendTweak(d.tweak),
-  barber: () => { ui.barber = true; history.pushState({ layer: 2 }, ''); const r = byId(ui.detail); draw(); $('#barber').scrollTop = 0; if (state.configured && !r.barber_notes && !isWorking(r.barber_status)) actions.notes(); },
+  barber: () => { ui.barber = true; history.pushState({ layer: 2 }, ''); const r = byId(ui.detail); draw(); $('#barber').scrollTop = 0; if (works('text') && !r.barber_notes && !isWorking(r.barber_status)) actions.notes(); },
   notes: async () => {
     if (byId(ui.detail).barber_notes && !await ask('Write new notes?', ['This replaces the notes on this card, your edits too.'], 'Replace')) return;
-    act('notes', () => api('POST', `/api/renders/${ui.detail}/barber`, {}));
+    act('notes', () => api('POST', `/api/renders/${ui.detail}/barber`, choice('text')));
   },
   del: async () => { const id = ui.detail; if (await ask('Delete this cut?', ['The pictures and notes go with it. This cannot be undone.'], 'Delete', true)) act('del', async () => { await api('DELETE', `/api/renders/${id}`); history.back(); toast('Deleted'); }); },
   'del-set': async () => { const s = currentSet(), n = setRenders().length; if (await ask(`Delete "${s.label}"?`, [`Its photos${n ? ` and ${n} ${n === 1 ? 'cut' : 'cuts'}` : ''} go with it. This cannot be undone.`], 'Delete', true)) act('del-set', async () => { await api('DELETE', `/api/photo-sets/${s.id}`); toast('Deleted'); }); },
@@ -335,13 +392,13 @@ $('#loginForm').addEventListener('submit', async (e) => {
 });
 function sendTweak(instruction) {
   return act(`tweak-${instruction}`, async () => {
-    const r = await api('POST', `/api/renders/${ui.detail}/tweak`, { instruction });
+    const r = await api('POST', `/api/renders/${ui.detail}/tweak`, { instruction, ...choice('image') });
     if ($('#tweakText')) $('#tweakText').value = '';
     await refresh(); openCut(r.id); toast(`${instruction}: in the queue`);
   });
 }
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) actions[b.dataset.act](b.dataset); });
-document.addEventListener('submit', (e) => { if (e.target.id !== 'tweakForm') return; e.preventDefault(); const t = $('#tweakText').value.trim(); if (t && state.configured) sendTweak(t); });
+document.addEventListener('submit', (e) => { if (e.target.id !== 'tweakForm') return; e.preventDefault(); const t = $('#tweakText').value.trim(); if (t && works('image')) sendTweak(t); });
 
 // ---- before and after ----
 function slide(el, x) { const p = Math.max(0, Math.min(100, x)); el.style.setProperty('--x', `${p}%`); el.setAttribute('aria-valuenow', String(Math.round(p))); }

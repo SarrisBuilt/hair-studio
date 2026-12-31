@@ -22,9 +22,19 @@
 </header>
 
 <main id="main">
-  <div class="note setup" id="setup" role="status" hidden><b>Almost ready</b>Get a key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. Gemini image models require billing enabled on the key's project. Add the key to <code>.env</code> as <code>GEMINI_API_KEY</code> and restart Hair Studio, or in Docker run <code>docker compose up -d --force-recreate</code>.</div>
+  <div class="note setup" id="setup" role="status" hidden><b>Almost ready</b><p id="setupWhy"></p>
+    <ul>
+      <li><b>With an API key:</b> get one from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> (picture models need billing enabled on its project) and add it to <code>.env</code> as <code>GEMINI_API_KEY</code>. The analysis and the notes can run on another provider: see <code>TEXT_PROVIDER</code>.</li>
+      <li><b>With a subscription you already have:</b> sign in to its command-line tool on the server, then set <code>IMAGE_PROVIDER=agy</code> for the pictures and <code>TEXT_PROVIDER=agy</code>, <code>claude</code> or <code>codex</code> for the analysis and the notes.</li>
+    </ul>
+    <p>Restart Hair Studio after a change, or in Docker run <code>docker compose up -d --force-recreate</code>.</p></div>
   <section id="tab-photos" class="tab">
     <div id="current"></div>
+    <div class="panel" id="textAi" hidden>
+      <div class="seg" role="radiogroup" aria-label="Analysis and stylist source" id="textSource" hidden></div>
+      <label class="field"><span>Analysis &amp; Stylist model</span><select id="textModel" aria-describedby="textHint"></select></label>
+      <p class="hint" id="textHint"></p>
+    </div>
     <form class="panel" id="newSet">
       <h2 id="newSetTitle">Start with a selfie</h2>
       <p class="hint">Face the camera in even light, hair as it is today. A side photo is optional and gets you a matching side view.</p>
@@ -53,8 +63,10 @@
         <button type="button" role="radio" data-act="beard" data-beard="full" aria-checked="false">Full beard</button>
         <button type="button" role="radio" data-act="beard" data-beard="clean" aria-checked="false">Clean shaven</button>
       </div>
+      <div class="seg" role="radiogroup" aria-label="Image source" id="imageSource" hidden></div>
       <div class="seg" role="radiogroup" aria-label="Image quality" id="quality"></div>
-      <p class="hint">Estimated price per picture. A side view is a second picture.</p>
+      <label class="field" id="imageModelRow" hidden><span>Image model</span><select id="imageModel" aria-describedby="imageHint"></select></label>
+      <p class="hint" id="imageHint"></p>
     </div>
     <div class="pills" id="cats" role="group" aria-label="Category"></div>
     <div class="grid" id="styles"></div>

@@ -1,4 +1,4 @@
-// Every word sent to Gemini, and the checks on what comes back as JSON.
+// Every word sent to an AI, and the checks on what comes back as JSON.
 import { AppError } from './errors.mjs';
 
 const RATIOS = { '1:1': 1, '3:4': 3 / 4, '4:3': 4 / 3, '2:3': 2 / 3, '3:2': 3 / 2, '9:16': 9 / 16, '16:9': 16 / 9 };
@@ -144,7 +144,20 @@ ${n.shape.slice(0, -1)},${COLOR_SHAPE}`;
 }
 
 // ---- answers ----
-const badAnswer = (detail) => Object.assign(new AppError(502, 'Gemini gave an answer this app could not read. Tap Retry.', 'bad_output'), { detail });
+const obj = (properties) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
+const words = (...keys) => Object.fromEntries(keys.map((k) => [k, { type: 'string' }])), one = (...options) => ({ type: 'string', enum: options });
+/** The shapes the prompts ask for, for the providers that can hold a model to one. Only what all of them accept; counts and lengths are checked below. */
+export const ANALYSIS_SCHEMA = { name: 'hair_analysis', schema: obj({
+  style_group: one('mens', 'womens'), face_shape: one('Oval', 'Square', 'Round', 'Diamond', 'Heart', 'Oblong', 'Triangle'),
+  hair_profile: obj(words('color', 'texture', 'density', 'hairline', 'current_length', 'summary')),
+  recommendations: { type: 'array', items: obj({ ...words('id', 'name'), category: one('recommended', 'wildcard'), length_group: one('short', 'medium', 'long'), ...words('pitch', 'why_it_fits', 'prompt') }) },
+}) };
+export const BARBER_SCHEMA = { name: 'chair_notes', schema: obj({
+  ...words('summary', 'sides_and_back', 'fade_or_taper', 'top_length_and_texture', 'hairline_and_neck', 'styling_product', 'daily_routine', 'barber_script', 'color_formula'),
+  color_swatches: { type: 'array', items: obj(words('label', 'salon_code', 'hex')) },
+}) };
+
+const badAnswer = (detail) => Object.assign(new AppError(502, 'The AI gave an answer this app could not read. Tap Retry, or pick another model.', 'bad_output'), { detail });
 export function parseJson(text) {
   const s = String(text ?? ''), from = s.indexOf('{'), to = s.lastIndexOf('}');
   if (from < 0 || to < from) throw badAnswer(`no JSON: ${s.slice(0, 200)}`);

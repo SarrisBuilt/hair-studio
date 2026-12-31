@@ -1,5 +1,7 @@
-// What a call costs, by Google's public price list. LOCAL ESTIMATES: the bill in Google Cloud / AI Studio is what counts.
-// Source: https://ai.google.dev/gemini-api/docs/pricing (standard paid tier, USD). Update the numbers and AS_OF together.
+// What a call costs, by the providers' public price lists. LOCAL ESTIMATES: the provider's own bill is what counts.
+// Sources (standard paid tier, USD): https://ai.google.dev/gemini-api/docs/pricing
+// https://developers.openai.com/api/docs/pricing and https://platform.claude.com/docs/en/about-claude/pricing
+// Update the numbers and AS_OF together. AS_OF is the oldest of the lists.
 export const AS_OF = '2026-12-27';
 
 /** USD per picture, by output size. */
@@ -35,6 +37,30 @@ export function actualTextUsd(model, usage, at = new Date()) {
   if (![sent, cand, thought].every((n) => Number.isFinite(n) && n >= 0) || sent === 0 || cand === 0) return null;
   if (total !== undefined && (!Number.isFinite(total) || total !== sent + cand + thought)) return null;
   return textUsd(textRate(model, at), sent, cand + thought);
+}
+
+// ---- text on the other providers ----
+/** USD per 1M tokens. Output includes thinking tokens. */
+const OTHERS = {
+  openai: { 'gpt-6-luna': { in: 0.10, out: 0.50 }, 'gpt-6.1-terra': { in: 1.00, out: 5.00 }, 'gpt-6.2-sol': { in: 2.00, out: 10.00 } },
+  anthropic: { 'claude-sonnet-4-6': { in: 3.00, out: 15.00 }, 'claude-sonnet-5-5': { in: 2.00, out: 10.00 }, 'claude-opus-5-5': { in: 4.00, out: 20.00 } },
+};
+const OTHERS_FALLBACK = { in: 10.00, out: 50.00 }; // a model or server not listed counts at the dearest price we know of
+const OTHERS_TOKENS_PER_IMAGE = 5000;
+function otherRate(provider, model) {
+  const known = Object.hasOwn(OTHERS, provider) ? OTHERS[provider] : {};
+  return Object.hasOwn(known, model) ? known[model] : OTHERS_FALLBACK;
+}
+// costPerCallUsd is the fixed price the owner set for their own server, else null. An address on this machine is not free
+// by itself: a gateway running here can pass requests on to a paid service.
+export const estimateOtherUsd = ({ provider, costPerCallUsd }, model, { chars, images, maxOut }) =>
+  costPerCallUsd ?? textUsd(otherRate(provider, model), Math.ceil(chars / CHARS_PER_TOKEN) + images * OTHERS_TOKENS_PER_IMAGE, maxOut);
+/** usage: { input, output, total? }. null when the counts are missing or do not add up, so a call can never undercount. */
+export function actualOtherUsd({ provider, costPerCallUsd }, model, usage) {
+  if (costPerCallUsd !== null) return costPerCallUsd;
+  const { input, output, total } = usage ?? {};
+  if (![input, output].every((n) => Number.isFinite(n) && n > 0) || (total !== undefined && total !== input + output)) return null;
+  return textUsd(otherRate(provider, model), input, output);
 }
 
 /** One picture, plus the photos sent along with it. */

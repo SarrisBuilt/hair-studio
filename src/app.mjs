@@ -7,8 +7,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AppError, publicMessage } from './errors.mjs';
 import { decodeUpload, MIME } from './files.mjs';
-import { NOT_CONFIGURED } from './gemini.mjs';
-import { imageUsd } from './pricing.mjs';
 import { BARBER_FIELDS, CHIPS_MENS, CHIPS_WOMENS } from './prompts.mjs';
 import { STYLES, groupOf, groupOfRender, styleByKey } from './styles.mjs';
 
@@ -61,8 +59,8 @@ function text(v, what, max, { required = true } = {}) {
 }
 function readGroup(v) { if (!GROUPS.includes(v)) throw new AppError(400, "Pick men's or women's cuts."); return v; }
 
-/** hosts: every Host header that is answered. models: { standard, pro }, only for the prices shown. */
-export function createApp({ db, files, queue, gemini, models, auth, hosts, trustProxy = false, log = console.error }) {
+/** hosts: every Host header that is answered. */
+export function createApp({ db, files, queue, ai, auth, hosts, trustProxy = false, log = console.error }) {
   const need = (row) => { if (!row) throw new AppError(404, 'That is not here any more.'); return row; };
   const set = (id) => need(db.photoSet(id)), render = (id) => need(db.render(id));
   const jsonOf = (s) => (s ? JSON.parse(s) : null);
@@ -86,7 +84,20 @@ export function createApp({ db, files, queue, gemini, models, auth, hosts, trust
   const stayingRender = (r) => { staying(r.id, r.photo_set_id); return r; };
   async function whileDeleting(id, fn) { deleting.add(id); try { return await fn(); } finally { deleting.delete(id); } }
   const activeJobs = () => db.get("SELECT count(*) n FROM jobs WHERE status IN ('queued','running')").n;
-  const configured = () => { if (!gemini.configured) throw new AppError(503, NOT_CONFIGURED, 'not_configured'); };
+  /**
+   * Where a new job goes: { route }, checked now and kept with the job. Without a source in the request it goes where the last job
+   * of these kinds went, or is turned away when that is gone. It never moves to whatever .env starts with by now: that could be a bill.
+   */
+  function routeFor(what, b, { kinds = [], id, quality } = {}) {
+    const mode = b[`${what}_mode`], model = b[`${what}_model`];
+    const before = mode === undefined && id ? jsonOf(db.get(`SELECT input_json FROM jobs WHERE target_id = ? AND kind IN (${kinds.map(() => '?').join(',')}) ORDER BY created_at DESC, rowid DESC LIMIT 1`, id, ...kinds)?.input_json)?.route : null;
+    return { route: ai.pick(what, before ? { mode: before.mode, model: model === undefined ? before.model : model, before } : { mode, model, quality }) };
+  }
+  const textRoute = (b, kind, id) => routeFor('text', b, { kinds: [kind], id });
+  /** from: the cut this one starts from. */
+  const imageRoute = (b, quality, from) => routeFor('image', b, { kinds: ['render', 'tweak'], id: from?.id, quality });
+  /** What a picture costs with the source .env starts with. null on a subscription, which has no price here. */
+  const imagePrices = () => { const { usd, standardModel, proModel } = ai.status.image; return usd && { standard: usd[standardModel], pro: usd[proModel] }; };
   const go = (status, body) => { queue.pump(); return { status, body }; };
 
   function readOptions(o = {}, photoSet, style) {
@@ -116,11 +127,12 @@ export function createApp({ db, files, queue, gemini, models, auth, hosts, trust
     }, true],
     ['POST', '/api/auth/logout', (req) => ({ status: 200, body: { ok: true }, cookie: auth.required ? auth.logout(req, isHttps(req, trustProxy)) : undefined }), true],
     ['GET', '/api/styles', () => ({ status: 200, body: { styles: STYLES.map(({ prompt, ...s }) => s), tweaks: { mens: Object.keys(CHIPS_MENS), womens: Object.keys(CHIPS_WOMENS) } } })],
-    ['GET', '/api/state', () => ({ status: 200, body: { active_jobs: activeJobs(), configured: gemini.configured, budget: gemini.budget(), image_usd: { standard: imageUsd(models.standard), pro: imageUsd(models.pro) },
+    ['GET', '/api/state', () => ({ status: 200, body: { active_jobs: activeJobs(), configured: ai.status.text.state === 'ready' && ai.status.image.state === 'ready', ai: ai.status, budget: ai.budget(), image_usd: imagePrices(),
       photo_sets: db.all('SELECT * FROM photo_sets ORDER BY created_at DESC, rowid DESC').map(showSet), renders: db.all('SELECT * FROM renders ORDER BY created_at DESC, rowid DESC').map(showRender) } })],
 
     ['POST', '/api/photo-sets', async (req) => {
-      const b = await readJson(req), label = text(b.label, 'a name', 40, { required: false }) || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), style_group = readGroup(b.style_group ?? 'auto');
+      const b = await readJson(req); if (b.text_mode !== undefined || b.text_model !== undefined) textRoute(b); // a bad choice is turned away before anything is saved
+      const label = text(b.label, 'a name', 40, { required: false }) || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), style_group = readGroup(b.style_group ?? 'auto');
       const front = decodeUpload(b.front, 'front photo'), side = b.side ? decodeUpload(b.side, 'side photo') : null, id = randomUUID();
       const row = db.addPhotoSet({ id, label, style_group, front_path: files.savePhoto('photos', `${id}-front`, front), side_path: side && files.savePhoto('photos', `${id}-side`, side) });
       return { status: 201, body: showSet(set(row.id)) };
@@ -147,14 +159,14 @@ export function createApp({ db, files, queue, gemini, models, auth, hosts, trust
       });
     }],
     ['POST', '/api/photo-sets/:id/analyze', async (req, id) => {
-      await readJson(req); const s = set(id); staying(id); configured();
-      if (!['queued', 'running'].includes(s.analysis_status)) db.tx(() => { db.setPhotoSet(id, { analysis_status: 'queued', analysis_error: null }); db.addJob('analyze', id); });
+      const b = await readJson(req), s = set(id); staying(id); const route = textRoute(b, 'analyze', id);
+      if (!['queued', 'running'].includes(s.analysis_status)) db.tx(() => { db.setPhotoSet(id, { analysis_status: 'queued', analysis_error: null }); db.addJob('analyze', id, route); });
       return go(202, showSet(set(id)));
     }],
 
     ['POST', '/api/renders', async (req) => {
       const b = await readJson(req), s = set(String(b.photo_set_id ?? '')), id = randomUUID(); let row;
-      staying(s.id); configured();
+      staying(s.id); const route = imageRoute(b, b.options?.quality);
       if (b.mode === 'preset') {
         const st = styleByKey(b.style_key); if (!st) throw new AppError(400, 'That style is not in the library.');
         row = { mode: 'preset', style_key: st.key, style_name: st.name, prompt: st.prompt, options: readOptions(b.options, s, st) };
@@ -168,23 +180,22 @@ export function createApp({ db, files, queue, gemini, models, auth, hosts, trust
         row = { mode: 'steal', style_name: 'Stolen cut', prompt: text(b.prompt, 'the note', 400, { required: false }) || 'The haircut in the reference photo, matched as closely as their own hair allows.', options: readOptions(b.options, s), ref_image_path: files.savePhoto('refs', id, ref) };
       } else throw new AppError(400, 'Pick a style first.');
       const { options, ...rest } = row;
-      db.tx(() => { db.addRender({ id, photo_set_id: s.id, ...rest, options_json: JSON.stringify(options) }); db.addJob('render', id); });
+      db.tx(() => { db.addRender({ id, photo_set_id: s.id, ...rest, options_json: JSON.stringify(options) }); db.addJob('render', id, route); });
       return go(202, showRender(render(id)));
     }],
     ['POST', '/api/renders/:id/tweak', async (req, pid) => {
       const b = await readJson(req), p = stayingRender(render(pid)), tweak = text(b.instruction, 'the change', 400), id = randomUUID();
-      configured();
       if (!p.front_out_path) throw new AppError(409, 'Wait until this cut is finished, then change it.');
-      const s = set(p.photo_set_id), was = JSON.parse(p.options_json), options = { ...was, tweak, styleGroup: groupOfRender(p), renderSide: !!s.side_path && was.renderSide };
-      db.tx(() => { db.addRender({ id, photo_set_id: s.id, parent_render_id: p.id, mode: 'tweak', style_key: p.style_key, style_name: p.style_name, prompt: p.prompt, options_json: JSON.stringify(options) }); db.addJob('tweak', id); });
+      const s = set(p.photo_set_id), was = JSON.parse(p.options_json), options = { ...was, tweak, styleGroup: groupOfRender(p), renderSide: !!s.side_path && was.renderSide }, route = imageRoute(b, was.quality, p);
+      db.tx(() => { db.addRender({ id, photo_set_id: s.id, parent_render_id: p.id, mode: 'tweak', style_key: p.style_key, style_name: p.style_name, prompt: p.prompt, options_json: JSON.stringify(options) }); db.addJob('tweak', id, route); });
       return go(202, showRender(render(id)));
     }],
     ['POST', '/api/renders/:id/retry', async (req, id) => {
-      await readJson(req); const r = stayingRender(render(id)), options = JSON.parse(r.options_json);
-      staying(r.parent_render_id); configured();
+      const b = await readJson(req), r = stayingRender(render(id)), options = JSON.parse(r.options_json);
+      staying(r.parent_render_id); const route = imageRoute(b, options.quality, r);
       const sideMissing = r.status === 'done' && !r.side_out_path && !!set(r.photo_set_id).side_path; // failed there, or the side photo came later
       if (r.status !== 'failed' && !sideMissing) throw new AppError(409, 'There is nothing to retry here.');
-      db.tx(() => { db.setRender(id, { status: 'queued', error: null, ...(sideMissing ? { options_json: JSON.stringify({ ...options, renderSide: true }) } : {}) }); db.addJob(r.mode === 'tweak' ? 'tweak' : 'render', id); });
+      db.tx(() => { db.setRender(id, { status: 'queued', error: null, ...(sideMissing ? { options_json: JSON.stringify({ ...options, renderSide: true }) } : {}) }); db.addJob(r.mode === 'tweak' ? 'tweak' : 'render', id, route); });
       return go(202, showRender(render(id)));
     }],
     ['PATCH', '/api/renders/:id', async (req, id) => {
@@ -212,9 +223,9 @@ export function createApp({ db, files, queue, gemini, models, auth, hosts, trust
       });
     }],
     ['POST', '/api/renders/:id/barber', async (req, id) => {
-      await readJson(req); const r = stayingRender(render(id)); configured();
+      const b = await readJson(req), r = stayingRender(render(id)), route = textRoute(b, 'barber', id);
       if (!r.front_out_path) throw new AppError(409, 'Wait until this cut is finished.');
-      if (!['queued', 'running'].includes(r.barber_status)) db.tx(() => { db.setRender(id, { barber_status: 'queued' }); db.addJob('barber', id); });
+      if (!['queued', 'running'].includes(r.barber_status)) db.tx(() => { db.setRender(id, { barber_status: 'queued' }); db.addJob('barber', id, route); });
       return go(202, showRender(render(id)));
     }],
 
