@@ -272,7 +272,7 @@ cd hair-studio</code></pre>
           <div class="code">
             <div class="code-bar"><span>2. Create .env</span><button type="button" class="copy"><span class="copy-text">Copy</span><span class="vh"> Docker .env settings</span></button></div>
 <pre tabindex="0"><code>GEMINI_API_KEY=your-key
-APP_PASSWORD=a-long-password
+APP_PASSWORD='a-long-password'
 ALLOWED_HOSTS=localhost:3032</code></pre>
           </div>
           <div class="code">
@@ -280,7 +280,7 @@ ALLOWED_HOSTS=localhost:3032</code></pre>
 <pre tabindex="0"><code>mkdir -p data
 docker compose up -d --build</code></pre>
           </div>
-          <p class="panel-note">Open <code>http://localhost:3032</code>. If the container cannot write to <code>./data</code>, run <code>sudo chown 1000:1000 data</code>.</p>
+          <p class="panel-note">Open <code>http://localhost:3032</code>. If the container cannot write to <code>./data</code>, run <code>sudo chown -R 1000:1000 data</code>. After editing <code>.env</code>, run <code>docker compose up -d --force-recreate</code>.</p>
         </div>
 
         <div class="panel" role="tabpanel" id="panel-phone" aria-labelledby="tab-phone" hidden>
@@ -289,7 +289,7 @@ docker compose up -d --build</code></pre>
             <div class="code-bar"><span>HTTPS via Tailscale Serve, Caddy, or nginx (direct Node on the same machine)</span><button type="button" class="copy"><span class="copy-text">Copy</span><span class="vh"> HTTPS proxy .env settings</span></button></div>
 <pre tabindex="0"><code>HOST=127.0.0.1
 TRUST_PROXY=1
-APP_PASSWORD=a-long-password
+APP_PASSWORD='a-long-password'
 ALLOWED_HOSTS=hair.example.com</code></pre>
           </div>
           <div class="code">

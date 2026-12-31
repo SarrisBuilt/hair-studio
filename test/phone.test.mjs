@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FRONT, SIDE, serve, until } from '../support/helpers.mjs';
+import { FRONT, KEY, SIDE, serve, until } from '../support/helpers.mjs';
 import { phone } from '../support/phone.mjs';
 
 const save = (p) => { p.run(`ui.picked.front = ${JSON.stringify(FRONT)}`); p.find('#newSet').on.submit({ preventDefault() {} }); };
@@ -35,6 +35,13 @@ test('phone: without a key it says so and every button that needs one is off', a
   const a = await serve(t, { apiKey: '' }); await a.addSet(); const p = phone({ fetch: a.send }); await idle(p); assert.equal(p.find('#setup').hidden, false); assert.equal(p.find('#customGo').disabled, true);
   assert.match(p.find('#current').innerHTML, /data-act="analyze" disabled/); const cards = p.find('#styles').innerHTML; assert.equal(cards.match(/data-act="style"/g).length, cards.match(/ disabled>/g).length);
   const b = await serve(t); await b.addSet(); const q = phone({ fetch: b.send }); await idle(q); assert.equal(q.find('#setup').hidden, true); assert.equal(q.find('#customGo').disabled, false); assert.doesNotMatch(q.find('#styles').innerHTML, / disabled/);
+});
+test('phone: without a key a finished cut cannot ask for its side view', async (t) => {
+  const a = await serve(t), s = await a.addSet({ side: SIDE }), c = await a.addCut(s, { options: { renderSide: false } }); await a.settle(); const r = await a.cut(c.id); assert.deepEqual([r.status, r.error, r.side], ['done', null, null]);
+  for (const [apiKey, button] of [['', 'data-act="retry" disabled>Add side view<'], [KEY, 'data-act="retry">Add side view<']]) {
+    const b = await serve(t, { apiKey, dataDir: a.dataDir }), p = phone({ fetch: b.send }); await idle(p); p.find('#detail').querySelector = p.find; p.run(`ui.detail = ${JSON.stringify(c.id)}; draw()`);
+    const info = p.find('#dInfo').innerHTML; assert.ok(info.includes(button), info); assert.ok(!info.includes('${off()}'), info);
+  }
 });
 test('phone: sign in, a wrong password, sign out, and a session that ends by itself', async (t) => {
   const a = await serve(t, { password: 'correct horse' }), asked = []; const p = phone({ fetch: (u, o) => { asked.push(u); return a.send(u, o); } }), enter = async (x) => { p.find('#password').value = x; await p.find('#loginForm').on.submit({ preventDefault() {} }); };

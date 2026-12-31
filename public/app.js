@@ -236,7 +236,7 @@ function drawDetail() {
   put($('#dInfo'), `${r.side ? `<div class="seg"><button data-act="angle" data-angle="front" aria-pressed="${angle === 'front'}">Front</button><button data-act="angle" data-angle="side" aria-pressed="${angle === 'side'}">Side</button></div>` : ''}
     ${r.front && isBusy(r) ? `<div class="note">${STATUS[r.status]}</div>` : ''}
     ${r.error ? `<div class="note bad">${esc(r.error)}<br><button class="btn small" data-act="retry"${off()}>Retry</button></div>` : ''}
-    ${r.status === 'done' && !r.error && !r.side && s.side ? '<div class="note">No side view for this cut.<br><button class="btn small" data-act="retry"${off()}>Add side view</button></div>' : ''}
+    ${r.status === 'done' && !r.error && !r.side && s.side ? `<div class="note">No side view for this cut.<br><button class="btn small" data-act="retry"${off()}>Add side view</button></div>` : ''}
     ${r.tweak ? `<div class="note">Changed: ${esc(r.tweak)}${parent ? `<br><button class="btn small ghost" data-act="open" data-id="${parent.id}">See the version before</button>` : ''}</div>` : r.mode === 'custom' ? `<div class="note">You asked for: ${esc(r.request)}</div>` : ''}`);
   $('#tweakForm').hidden = !r.front;
   put($('#dChips'), (tweaks[r.style_group] ?? []).map((t) => `<button type="button" data-act="tweak" data-tweak="${esc(t)}"${off()}>${esc(t)}</button>`).join(''));

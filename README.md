@@ -49,18 +49,37 @@ Because a container binds to the network, Hair Studio requires a password and an
 
 ```env
 GEMINI_API_KEY=your-key-here
-APP_PASSWORD=choose-a-strong-password
+APP_PASSWORD='choose-a-strong-password'
 ALLOWED_HOSTS=localhost:3032
+```
+
+The single quotes let the password contain spaces, `#`, or `$`; Node and Docker Compose both read exactly what is between them. The password itself cannot contain a single quote or end with a backslash (`\`).
+
+The container runs as non-root user `1000`, which must be able to write to `./data`. For a fresh install, create the folder:
+
+```bash
+mkdir -p data && sudo chown 1000:1000 data
+```
+
+If you are reusing a `./data` folder that already holds a database and photos, change the files inside it too:
+
+```bash
+sudo chown -R 1000:1000 data
 ```
 
 Then start the container:
 
 ```bash
-mkdir -p data
 docker compose up -d --build
 ```
 
-Open **http://localhost:3032**. The container runs as non-root user `1000`. If it cannot write to `./data`, run `sudo chown 1000:1000 data`.
+Open **http://localhost:3032**.
+
+**After every change to `.env`,** recreate the container. `docker compose restart` does not reload `.env`:
+
+```bash
+docker compose up -d --force-recreate
+```
 
 ---
 
@@ -93,7 +112,7 @@ Set your computer's LAN IP in `.env`:
 
 ```env
 HOST=192.168.1.50
-APP_PASSWORD=choose-a-strong-password
+APP_PASSWORD='choose-a-strong-password'
 ALLOWED_HOSTS=192.168.1.50:3032
 ```
 
@@ -106,7 +125,7 @@ Keep Hair Studio bound to loopback and let a reverse proxy on the same machine t
 ```env
 HOST=127.0.0.1
 TRUST_PROXY=1
-APP_PASSWORD=choose-a-strong-password
+APP_PASSWORD='choose-a-strong-password'
 ALLOWED_HOSTS=hair.example.com
 ```
 
@@ -131,7 +150,7 @@ ALLOWED_HOSTS=hair.example.com
 
 ## Configuration (`.env`)
 
-Real environment variables always override `.env`.
+Real environment variables always override `.env`. Values are single-line; wrap any that contain spaces, `#`, or `$` in single quotes (a value in single quotes cannot contain a single quote or end with a backslash). Restart Hair Studio after a change (in Docker, `docker compose up -d --force-recreate`).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -154,7 +173,7 @@ Real environment variables always override `.env`.
 npm test
 ```
 
-Runs the full 82-test Node built-in test suite with mocked Gemini responses (no API key, no network, $0 cost).
+Runs the full test suite on Node's built-in runner with mocked Gemini responses (no API key, no network, $0 cost).
 
 - `src/styles.mjs` holds all 38 Men's & Women's cuts and inline SVG icons.
 - `src/prompts.mjs` holds every prompt and JSON validator.

@@ -21,7 +21,7 @@
 </header>
 
 <main id="main">
-  <div class="note setup" id="setup" role="status" hidden><b>Almost ready</b>Add <code>GEMINI_API_KEY</code> to <code>.env</code> and restart Hair Studio to start rendering.</div>
+  <div class="note setup" id="setup" role="status" hidden><b>Almost ready</b>Get a key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. Gemini image models require billing enabled on the key's project. Add the key to <code>.env</code> as <code>GEMINI_API_KEY</code> and restart Hair Studio, or in Docker run <code>docker compose up -d --force-recreate</code>.</div>
   <section id="tab-photos" class="tab">
     <div id="current"></div>
     <form class="panel" id="newSet">

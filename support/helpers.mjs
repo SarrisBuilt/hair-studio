@@ -11,7 +11,7 @@ import { createQueue } from '../src/queue.mjs';
 import { createHandlers } from '../src/worker.mjs';
 
 export const KEY = 'test-key-not-real-0123456789';
-export const MODELS = { text: 'gemini-2.5-flash', standard: 'gemini-3.1-flash-image', pro: 'gemini-3-pro-image' };
+export const MODELS = { text: 'gemini-3.5-flash-lite', standard: 'gemini-3.1-flash-image', pro: 'gemini-3-pro-image' };
 
 /** A JPEG header of the given size with padding: enough for every check that reads bytes. */
 export function jpeg(width = 900, height = 1200, bytes = 8000) {
