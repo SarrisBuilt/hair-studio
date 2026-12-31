@@ -1,6 +1,6 @@
 // Google by API key: two kinds of call to the Gemini REST API, on the user's own key, each one counted against the
 // monthly limit before it is sent.
-import { RELOAD } from './ai-config.mjs';
+import { RELOAD, isHeavy } from './ai-config.mjs';
 import { AppError, redact } from './errors.mjs';
 import { checkRender } from './files.mjs';
 import { actualTextUsd, estimateTextUsd, imageUsd } from './pricing.mjs';
@@ -65,12 +65,12 @@ export function createGemini({ apiKey, fetchImpl = globalThis.fetch, db, monthly
 
   return {
     /** A question about pictures. Resolves to the text of the answer, which should be JSON; the caller checks it. */
-    async askJson({ model, prompt, images = [], signal, timeoutMs = 90_000 }) {
-      const estUsd = estimateTextUsd(model, prompt.length, images.length, MAX_OUT, now());
+    async askJson({ model, effort, prompt, images = [], signal, timeoutMs = isHeavy(effort) ? 240_000 : 90_000 }) {
+      const maxOut = isHeavy(effort) ? 4 * MAX_OUT : MAX_OUT, estUsd = estimateTextUsd(model, prompt.length, images.length, maxOut, now()); // thinking counts as output
       const { finishReason, why, parts } = await call({
         kind: 'text', model, prompt, images, signal, timeoutMs, estUsd,
         actualUsd: (d) => actualTextUsd(model, d.usageMetadata, now()) ?? estUsd,
-        generationConfig: { responseMimeType: 'application/json', maxOutputTokens: MAX_OUT },
+        generationConfig: { responseMimeType: 'application/json', maxOutputTokens: maxOut, ...(effort && { thinkingConfig: { thinkingLevel: effort.toUpperCase() } }) },
       });
       const text = parts.filter((p) => p.text).map((p) => p.text).join('');
       if (finishReason === 'MAX_TOKENS') throw fail(502, 'Gemini ran out of room before it finished its answer. Tap Retry, or set another TEXT_MODEL.', 'too_long', `${model}: finishReason MAX_TOKENS`);

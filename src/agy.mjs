@@ -2,12 +2,12 @@
 // Protocol). Two kinds of job. "text" gets the photos inline and no tool at all. "image" may start the image subagent,
 // which draws with Nano Banana from the photos in the job's own folder (policy.mjs has the rules).
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ORCHESTRATOR } from './ai-config.mjs';
-import { CliError, checkFlags, classify, ended, event, report, runCli } from './cli-exec.mjs';
+import { CliError, checkFlags, classify, ended, event, plain, readRegular, report, runCli } from './cli-exec.mjs';
 import { EXT, checkRender } from './files.mjs';
 import { inside, mayRun, ranOutside } from './policy.mjs';
 
@@ -18,10 +18,9 @@ const SUBSCRIPTION = /^(?:(?:ws-)?gemini-teams?-(?:standard|premium)-tier|(?:goo
 
 /** agy can be told in its settings to use an API key instead of its sign-in. Then, or when the settings cannot be read, it is not used at all. */
 export function checkSettings(home) {
-  const file = path.join(home, '.gemini', 'antigravity-cli', 'settings.json'), no = (why) => new CliError('auth', `${file}: ${why}`);
-  let st; try { st = lstatSync(file); } catch (e) { if (e.code === 'ENOENT') return; throw no(e.code); }
-  if (!st.isFile()) throw no('not a regular file');
-  let settings = null; try { settings = JSON.parse(readFileSync(file, 'utf8')); } catch { /* checked below */ }
+  const bytes = readRegular(path.join(home, '.gemini', 'antigravity-cli', 'settings.json'), 'settings.json'), no = (why) => new CliError('auth', `settings.json: ${why}`);
+  if (!bytes) return; // none: it runs on its sign-in
+  let settings = null; try { settings = JSON.parse(bytes.toString('utf8')); } catch { /* checked below */ }
   if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) throw no('cannot be read as settings');
   if (settings.modelProvider) throw no('modelProvider is set, so it does not run on the subscription');
 }
@@ -34,8 +33,8 @@ export function checkGate() {
   const dir = path.join(path.dirname(HOOK), 'no-such-job');
   const ask = (kind, name, args) => JSON.parse(execFileSync(process.execPath, [HOOK, kind, dir], { input: JSON.stringify({ toolCall: { name, args } }), encoding: 'utf8', timeout: 10_000, env: {} })).decision;
   const draw = ['invoke_subagent', { TypeName: 'image-generator' }];
-  let said; try { said = [ask('text', 'run_command', { CommandLine: 'id' }), ask('text', ...draw), ask('image', 'run_command', { CommandLine: 'id' }), ask('image', 'read_file', { Path: '/etc/passwd' }), ask('image', ...draw)].join(); } catch (e) { throw new CliError('gate', `the tool gate does not run: ${e.message}`); }
-  if (said !== 'deny,deny,deny,deny,ask') throw new CliError('gate', `the tool gate answered ${said}`);
+  let said; try { said = [ask('text', 'run_command', { CommandLine: 'id' }), ask('text', ...draw), ask('image', 'run_command', { CommandLine: 'id' }), ask('image', 'read_file', { Path: '/etc/passwd' }), ask('image', ...draw)].join(); } catch (e) { throw new CliError('gate', `the tool gate does not run: ${plain(e.code ?? e.name)}, exit ${e.status ?? 'unknown'}`); }
+  if (said !== 'deny,deny,deny,deny,ask') throw new CliError('gate', `the tool gate answered ${said.split(',').map(plain).join()}`);
   gateWorks = true;
 }
 const quote = (s) => `'${s.replaceAll("'", `'\\''`)}'`;
@@ -91,8 +90,13 @@ export function createAgy({ source: { bin, quotaReserve, requireTier }, dataDir,
     const said = await report(run, ['usage', '--json'], { signal }).then((r) => { if (r.code !== 0) throw ended(r, r.out); return r.out; })
       .catch((e) => { throw ['stopped', 'auth', 'not_found'].includes(e.code) ? e : new CliError('quota_unknown', `${e.code}: ${e.detail}`); });
     let left; try { left = JSON.parse(said).command.data.groups.find((g) => g.name === 'Gemini Models').buckets.map((b) => ({ window: b.window, remaining: b.remaining_fraction, resets: b.reset_time ?? null })); } catch { /* checked below */ }
-    if (!left?.length || !left.every((b) => Number.isFinite(b.remaining) && b.remaining >= 0 && b.remaining <= 1)) throw new CliError('quota_unknown', said);
+    if (!left?.length || !left.every((b) => Number.isFinite(b.remaining) && b.remaining >= 0 && b.remaining <= 1)) throw new CliError('quota_unknown', 'usage --json shows no limits for Gemini Models');
     return left;
+  }
+  /** Everything that can be checked without a session. Resolves to what is left. */
+  async function ready(signal) {
+    checkSettings(home); await checkFlags(run, bin, ['acp', '--help'], ['--include-default-customizations'], { signal, onStderr: true });
+    return quota(signal);
   }
   let queue = Promise.resolve(), inFlight = 0;
   /**
@@ -101,8 +105,7 @@ export function createAgy({ source: { bin, quotaReserve, requireTier }, dataDir,
    */
   function admit(signal) {
     const turn = queue.then(async () => {
-      checkSettings(home); await checkFlags(run, bin, ['acp', '--help'], ['--include-default-customizations'], { signal });
-      const left = Math.min(...(await quota(signal)).map((b) => b.remaining));
+      const left = Math.min(...(await ready(signal)).map((b) => b.remaining));
       if (quotaReserve && left - inFlight * HELD_PER_JOB <= quotaReserve) throw new CliError('quota', `${left} left with ${inFlight} running`);
       inFlight++; return () => { inFlight--; };
     });
@@ -110,8 +113,8 @@ export function createAgy({ source: { bin, quotaReserve, requireTier }, dataDir,
     return turn;
   }
 
-  /** One prompt in one session. Resolves to { sessionId, texts }, the newest message first. */
-  async function talk(io, { kind, jobDir, model: asked, prompt }) {
+  /** A new session, once agy has said that it is on a subscription: { call, sessionId, messages, models }. Nothing is asked here yet. */
+  async function open(io, { kind, jobDir }) {
     const waiting = new Map(), messages = [], policy = { kind, jobDir }; let nextId = 0, sessionId = '';
     const send = (m) => io.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
     const call = (method, params) => new Promise((resolve, reject) => { const id = ++nextId; waiting.set(id, { resolve, reject }); send({ id, method, params }); });
@@ -125,42 +128,54 @@ export function createAgy({ source: { bin, quotaReserve, requireTier }, dataDir,
       } else if (m.method === 'session/update') {
         if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') {
           const last = messages.at(-1); if (last && last.id === u.messageId) last.text += u.content.text; else messages.push({ id: u.messageId, text: String(u.content.text) });
-        } else if (['tool_call', 'tool_call_update'].includes(u?.sessionUpdate) && ranOutside(u, policy, sessionId)) throw new CliError('policy', `${u.status}: ${u.name ?? u.title}`); // killed on the spot
+        } else if (['tool_call', 'tool_call_update'].includes(u?.sessionUpdate) && ranOutside(u, policy, sessionId)) throw new CliError('policy', `${plain(u.status)}: ${plain(u.name ?? u.title)}`); // killed on the spot
       } else if (m.method && m.id !== undefined) send({ id: m.id, error: { code: -32601, message: 'Not supported' } });
       else if (waiting.has(m.id)) {
         const { resolve, reject } = waiting.get(m.id); waiting.delete(m.id);
-        if (m.error) { const said = `${m.error.message} ${JSON.stringify(m.error.data ?? '')}`; reject(new CliError(classify(said), said)); } else resolve(m.result);
+        if (m.error) reject(new CliError(classify(`${m.error.message} ${JSON.stringify(m.error.data ?? '')}`), `answered with error ${Number(m.error.code)}`)); else resolve(m.result);
       }
     });
-    await call('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'hair-studio', title: 'Hair Studio', version: '1.1.0' } });
+    await call('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'hair-studio', title: 'Hair Studio', version: '1.2.0' } });
     const session = await call('session/new', { cwd: jobDir, mcpServers: [] });
     sessionId = String(session?.sessionId ?? '');
     if (!/^[\w-]+$/.test(sessionId)) throw new CliError('crashed', 'no session id');
     // The plan agy says it is on. None at all, or one not known to be a subscription, could be somebody's bill.
     const tier = String(session._meta?.antigravity?.tier?.id ?? '').trim();
-    if (!SUBSCRIPTION.test(tier) || (requireTier && !tier.toLowerCase().includes(requireTier.toLowerCase()))) throw new CliError('tier', `signed in to "${tier}"`);
-    const model = session.models?.availableModels?.find((m) => m.name === asked || m.modelId === asked);
+    if (!SUBSCRIPTION.test(tier) || (requireTier && !tier.toLowerCase().includes(requireTier.toLowerCase()))) throw new CliError('tier', tier ? `signed in to plan ${plain(tier)}` : 'signed in without a plan');
     // agy also lists other makers' models. Those are billed by use, outside the subscription and outside the quota read above.
     // Orchestrator models start agents of their own, and those need tools. Either name can give one away.
-    if (!model || !/^gemini-/i.test(model.modelId) || ORCHESTRATOR.test(model.modelId) || ORCHESTRATOR.test(model.name)) throw new CliError('model', model?.modelId ?? 'not in the list');
+    const listed = Array.isArray(session.models?.availableModels) ? session.models.availableModels : [];
+    const models = listed.filter((m) => /^gemini-/i.test(m?.modelId) && !ORCHESTRATOR.test(m.modelId) && !ORCHESTRATOR.test(m.name));
+    return { call, sessionId, messages, models };
+  }
+  /** One prompt in one session. Resolves to { sessionId, texts }, the newest message first. */
+  async function talk(io, { kind, jobDir, model: asked, prompt }) {
+    const { call, sessionId, messages, models } = await open(io, { kind, jobDir }), model = models.find((m) => m.name === asked || m.modelId === asked);
+    if (!model) throw new CliError('model', 'not a Gemini model in the list');
     await call('session/set_model', { sessionId, modelId: model.modelId });
     const done = await call('session/prompt', { sessionId, prompt });
     const texts = messages.map((m) => m.text.trim()).filter(Boolean).reverse();
-    if (done?.stopReason !== 'end_turn') throw new CliError(classify(texts.join(' ')), `stopped: ${done?.stopReason} ${texts[0] ?? ''}`);
+    if (done?.stopReason !== 'end_turn') throw new CliError(classify(texts.join(' ')), `stopped: ${plain(done?.stopReason)}`);
     return { sessionId, texts };
   }
-  async function job({ kind, signal, prepare, session }) {
+  const start = ({ kind, prepare, session, ...o }) => run({
+    ...o, prepare: (jobDir) => { prepare?.(jobDir); installGate(jobDir, kind); return ['acp', '--include-default-customizations=false']; },
+    session: (io, jobDir) => Promise.race([session(io, jobDir), io.closed.then((end) => { throw ended(end); })]),
+  });
+  async function job({ signal, ...o }) {
     const release = await admit(signal);
-    try {
-      return await run({
-        signal, prepare: (jobDir) => { prepare?.(jobDir); installGate(jobDir, kind); return ['acp', '--include-default-customizations=false']; },
-        session: (io, jobDir) => Promise.race([session(io, jobDir), io.closed.then((end) => { throw ended(end); })]),
-      });
-    } finally { release(); } // after run, and so after the last of its processes
+    try { return await start({ signal, ...o }); } finally { release(); } // after run, and so after the last of its processes
   }
 
   return {
     quota,
+    /** Only looks: every check that comes before a question, and no question. Resolves to the names of the models on offer. */
+    async look(signal) {
+      await ready(signal);
+      const models = await start({ kind: 'text', signal, session: async (io, jobDir) => (await open(io, { kind: 'text', jobDir })).models });
+      if (!models.length) throw new CliError('model', 'no Gemini model in the list');
+      return [...new Set(models.map((m) => (typeof m.name === 'string' && m.name) || m.modelId))];
+    },
     /** Resolves to the text of the answer. */
     ask: ({ model, prompt, images, signal }) => job({
       kind: 'text', signal,
@@ -175,7 +190,7 @@ export function createAgy({ source: { bin, quotaReserve, requireTier }, dataDir,
         async session(io, jobDir) {
           const given = at(jobDir), { sessionId, texts } = await talk(io, { kind: 'image', jobDir, model, prompt: [{ type: 'text', text: handOff({ paths: given, aspectRatio, prompt }) }] });
           const made = findImage(texts, { sessionId, jobDir, brainDir, given });
-          if (!made) throw new CliError(classify(texts.join(' '), 'no_image'), texts[0]);
+          if (!made) throw new CliError(classify(texts.join(' '), 'no_image'), `finished with ${texts.length} messages and no picture`);
           return checkRender(readFileSync(made)); // read now: the job folder goes when this returns
         },
       });

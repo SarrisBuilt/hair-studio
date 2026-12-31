@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FRONT, KEY, SIDE, serve, until } from '../support/helpers.mjs';
+import { FRONT, KEY, SIDE, sandbox, serve, until } from '../support/helpers.mjs';
 import { phone } from '../support/phone.mjs';
 
 const save = (p) => { p.run(`ui.picked.front = ${JSON.stringify(FRONT)}`); p.find('#newSet').on.submit({ preventDefault() {} }); };
@@ -25,8 +25,8 @@ test('phone: a state that was already on its way when the set was saved does not
 test('phone: the quality choice shows prices, is sent, and is remembered', async (t) => {
   const a = await serve(t); await a.addSet(); const p = phone({ fetch: a.send }); await idle(p); assert.match(p.find('#quality').innerHTML, /aria-checked="true">Standard \(~\$0\.07\)<.*aria-checked="false">Pro \(~\$0\.13\)</);
   for (const s of ['#optLock', '#optGrow', '#optSide']) p.find(s).checked = false;
-  p.run("actions.quality({ quality: 'pro' })"); assert.match(p.find('#quality').innerHTML, /aria-checked="true">Pro/); assert.equal(p.store.get('quality'), 'pro'); await p.run("actions.style({ key: 'ivy-league' })"); await a.settle(); assert.equal(p.run('state.renders[0].options.quality'), 'pro');
-  assert.equal(phone({ fetch: a.send, saved: { quality: 'pro' } }).run('ui.quality'), 'pro'); assert.equal(phone({ fetch: a.send, saved: { quality: 'odd' } }).run('ui.quality'), 'standard');
+  p.run("actions.quality({ quality: 'pro' })"); assert.match(p.find('#quality').innerHTML, /aria-checked="true">Pro/); await p.run("actions.style({ key: 'ivy-league' })"); await a.settle(); assert.equal(p.run('state.renders[0].options.quality'), 'pro'); // sent as it shows, whether it is kept yet or not
+  await p.run('saving'); const again = phone({ fetch: a.send }); await idle(again); assert.equal(again.run('quality()'), 'pro');
 });
 test('phone: dark unless light was chosen, and the choice is remembered', async (t) => {
   const a = await serve(t), open = async (saved) => { const p = phone({ fetch: a.send, saved }); await idle(p); return p; }, tap = (p) => p.fire('click', { closest: () => ({ dataset: { act: 'theme' } }) });
@@ -43,6 +43,10 @@ test('phone: without a key it says so and every button that needs one is off', a
   const a = await serve(t, { apiKey: '' }); await a.addSet(); const p = phone({ fetch: a.send }); await idle(p); assert.equal(p.find('#setup').hidden, false); assert.equal(p.find('#customGo').disabled, true);
   assert.match(p.find('#current').innerHTML, /data-act="analyze" disabled/); const cards = p.find('#styles').innerHTML; assert.equal(cards.match(/data-act="style"/g).length, cards.match(/ disabled>/g).length);
   const b = await serve(t); await b.addSet(); const q = phone({ fetch: b.send }); await idle(q); assert.equal(q.find('#setup').hidden, true); assert.equal(q.find('#customGo').disabled, false); assert.doesNotMatch(q.find('#styles').innerHTML, / disabled/);
+});
+test('phone: on subscriptions only, the strip says so instead of showing dollars, and signing out still works', async (t) => {
+  const a = await serve(t, { sb: sandbox(t), settings: { TEXT_PROVIDER: 'agy', IMAGE_PROVIDER: 'agy' }, password: 'correct horse' }); await a.call('POST', '/api/auth/login', { password: 'correct horse' }); const p = phone({ fetch: a.send }); await idle(p); const strip = p.find('#meter').innerHTML; assert.match(strip, /not tracked here.*Sign out/); assert.doesNotMatch(strip, /\$/);
+  await p.run('actions.settings()'); assert.equal(p.find('#settings').open, true); await p.run('actions.signout()'); assert.deepEqual([p.find('#settings').open, p.find('#settingsBtn').hidden, p.run('ui.links')], [false, true, null]); // nothing of it stays open over the sign-in
 });
 test('phone: without a key a finished cut cannot ask for its side view', async (t) => {
   const a = await serve(t), s = await a.addSet({ side: SIDE }), c = await a.addCut(s, { options: { renderSide: false } }); await a.settle(); const r = await a.cut(c.id); assert.deepEqual([r.status, r.error, r.side], ['done', null, null]);

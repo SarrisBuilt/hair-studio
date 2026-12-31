@@ -1,35 +1,39 @@
 // A question about photos to claude or codex, on the subscription they are signed in to: no key and no tools. The program and
 // its sign-in are checked before anything is sent, and a tool that starts anyway ends the run.
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { CLI_TIMEOUT_MS, CliError, REPORT_TIMEOUT_MS, checkFlags, ended, event, report, runJob } from './cli-exec.mjs';
+import { CLI_TIMEOUT_MS, CliError, REPORT_TIMEOUT_MS, checkFlags, ended, event, plain, readRegular, report, runJob } from './cli-exec.mjs';
 import { EXT } from './files.mjs';
 
 const NO_TOOLS = 'Use no tools, commands, scripts or file reads. Every photo is already attached to this message: look at them and answer at once.';
 
 // ---- claude: one message in, a stream of events out ----
-const CLAUDE_FLAGS = ['--tools', '--setting-sources', '--safe-mode', '--strict-mcp-config', '--mcp-config', '--permission-mode', '--json-schema'];
+const CLAUDE_FLAGS = ['--tools', '--setting-sources', '--safe-mode', '--strict-mcp-config', '--mcp-config', '--permission-mode', '--permission-prompts', '--json-schema', '--no-session-persistence', '--disable-slash-commands', '--effort'];
 /** Its answer goes in through a tool of its own, and the prompt says to use none. */
 const CLAUDE_ANSWER = 'The one exception: hand in the JSON object with StructuredOutput.';
-async function claude(run, { bin, model, prompt, images, schema }) {
+/** Is it a version that can be shut in, and signed in to a subscription? Returns how to run it from there. */
+async function claudeReady(run, { bin }) {
   await checkFlags(run, bin, ['--help'], CLAUDE_FLAGS);
-  const { out, stderr, code } = await report(run, ['auth', 'status', '--json']);
+  const { out, code } = await report(run, ['auth', 'status', '--json']);
   let who = null; try { who = JSON.parse(out); } catch { /* checked below */ }
-  if (who?.loggedIn !== true || who.authMethod !== 'claude.ai' || !who.subscriptionType) throw new CliError('auth', `auth status, exit ${code}: loggedIn ${who?.loggedIn}, authMethod ${who?.authMethod} ${stderr}`);
+  if (who?.loggedIn !== true || who.authMethod !== 'claude.ai' || typeof who.subscriptionType !== 'string' || !who.subscriptionType) throw new CliError('auth', `auth status, exit ${code}: loggedIn ${who?.loggedIn === true}, authMethod ${plain(who?.authMethod)}`);
+  return run;
+}
+async function claude(run, { model, effort, prompt, images, schema }) {
   return run({
     args: ['-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json',
       '--json-schema', JSON.stringify(schema.schema), '--system-prompt', `${NO_TOOLS} ${CLAUDE_ANSWER}`,
       '--tools', '', '--setting-sources', '', '--safe-mode', // the last two keep the user's own hooks, settings and CLAUDE.md files out
       '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
-      '--no-session-persistence', '--disable-slash-commands', '--permission-mode', 'dontAsk', '--permission-prompts', 'none', '--model', model],
+      '--no-session-persistence', '--disable-slash-commands', '--permission-mode', 'dontAsk', '--permission-prompts', 'none', '--model', model, ...(effort ? ['--effort', effort] : [])],
     async session(io) {
       let result, structured;
       io.onLine((line) => {
         const e = event(line), content = e.type === 'assistant' ? e.message?.content : null;
         for (const b of Array.isArray(content) ? content : []) {
           if (!/tool_use$/.test(b?.type)) continue;
-          if (b.name !== 'StructuredOutput') throw new CliError('policy', `${b.type}: ${b.name}`); // that one is how it hands in its answer
+          if (b.name !== 'StructuredOutput') throw new CliError('policy', `${plain(b.type)}: ${plain(b.name)}`); // that one is how it hands in its answer
           structured = b.input;
         }
         if (e.type === 'result') result = e;
@@ -44,17 +48,21 @@ async function claude(run, { bin, model, prompt, images, schema }) {
 }
 
 // ---- codex: the photos as files, a stream of events out ----
-const CODEX_FLAGS = ['--ephemeral', '--ignore-user-config', '--ignore-rules', '--disable', '--sandbox', '--output-schema'];
+const CODEX_FLAGS = ['--ephemeral', '--ignore-user-config', '--ignore-rules', '--disable', '--sandbox', '--output-schema', '--skip-git-repo-check', '--json'];
 const TOOLS_OFF = ['shell_tool', 'unified_exec', 'apps', 'browser_use', 'computer_use', 'image_generation', 'multi_agent'].flatMap((f) => ['--disable', f]); // the sandbox alone still lets it run commands
 
 /** Left on a sign-in token when a job has used all of its time: room for the clock, for ending the program and for a slow start. */
 const TOKEN_MARGIN_MS = 5 * 60_000;
-/** When a sign-in token runs out, in ms, or null when it is not a token that says so. */
+const isObject = (o) => typeof o === 'object' && o !== null && !Array.isArray(o);
+/** When a sign-in token runs out, in ms, or null when it is not a well-formed token that says so. */
 function expiry(token) {
-  const [, claims] = /^[\w-]+\.([\w-]+)\.[\w-]+$/.exec(typeof token === 'string' ? token : '') ?? [];
-  let payload = null; try { payload = JSON.parse(Buffer.from(claims, 'base64url').toString('utf8')); } catch { /* checked below */ }
-  const end = typeof payload?.exp === 'number' ? payload.exp * 1000 : NaN;
-  return Number.isFinite(end) ? end : null;
+  try {
+    // Node skips what is not base64url, so only a part that comes out the same again counts.
+    const parts = token.split('.'), bytes = parts.map((p) => Buffer.from(p, 'base64url'));
+    if (parts.length !== 3 || parts.some((p, i) => !p || bytes[i].toString('base64url') !== p)) return null;
+    const [header, payload] = bytes.slice(0, 2).map((b) => JSON.parse(b.toString('utf8')));
+    return isObject(header) && isObject(payload) && typeof payload.exp === 'number' && Number.isFinite(payload.exp * 1000) ? payload.exp * 1000 : null;
+  } catch { return null; }
 }
 /**
  * A private home folder for one codex job, holding the ChatGPT sign-in and nothing else. codex reads AGENTS.md from its home folder
@@ -62,15 +70,9 @@ function expiry(token) {
  * happens to the original afterwards changes nothing. lastsMs: how long the job may take at most. Returns the folder.
  */
 export function snapshotCodexHome(env, jobDir, lastsMs) {
-  const file = path.join(env.CODEX_HOME || path.join(env.HOME || homedir(), '.codex'), 'auth.json'), no = (why) => new CliError('auth', `${file}: ${why}`);
-  const sound = (st) => { if (!st.isFile()) throw no('not a regular file'); if (process.getuid && st.uid !== process.getuid()) throw no('belongs to somebody else'); if (process.getuid && (st.mode & 0o077) !== 0) throw no('others can read it; run chmod 600 on it'); };
-  let bytes, fd;
-  try {
-    const seen = lstatSync(file); sound(seen); // of the link itself, never of what it points to
-    fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const open = fstatSync(fd); sound(open); if (open.ino !== seen.ino || open.dev !== seen.dev) throw no('replaced while it was read');
-    bytes = readFileSync(fd);
-  } catch (e) { throw e instanceof CliError ? e : no(e.code ?? 'cannot be read'); } finally { if (fd !== undefined) closeSync(fd); }
+  const file = path.join(env.CODEX_HOME || path.join(env.HOME || homedir(), '.codex'), 'auth.json'), no = (why) => new CliError('auth', `auth.json: ${why}`);
+  const bytes = readRegular(file, 'auth.json', (st) => { if (process.getuid && st.uid !== process.getuid()) throw no('belongs to somebody else'); if (process.getuid && (st.mode & 0o077) !== 0) throw no('others can read it; run chmod 600 on it'); });
+  if (!bytes) throw no('there is none; run codex login');
   let auth = null; try { auth = JSON.parse(bytes.toString('utf8')); } catch { /* checked below */ }
   if (auth?.auth_mode !== 'chatgpt' || auth.OPENAI_API_KEY) throw no('not a ChatGPT sign-in');
   // A token that ends during the job would be renewed inside the copy, and the original, which can be renewed only once, would stop working.
@@ -79,16 +81,21 @@ export function snapshotCodexHome(env, jobDir, lastsMs) {
   const home = path.join(jobDir, 'codex-home'); mkdirSync(home, { mode: 0o700 }); writeFileSync(path.join(home, 'auth.json'), bytes, { mode: 0o600 });
   return home;
 }
-async function codex(start, { bin, env, jobDir, timeoutMs, model, prompt, images, schema }) {
+/** The same for codex, which from there on runs in a home of its own. */
+async function codexReady(start, { bin, env, jobDir, timeoutMs }) {
   const set = { CODEX_HOME: snapshotCodexHome(env, jobDir, timeoutMs + 2 * REPORT_TIMEOUT_MS) }, run = (o) => start({ set, ...o }); // the same copy for every step below
   await checkFlags(run, bin, ['exec', '--help'], CODEX_FLAGS);
   const who = await report(run, ['login', 'status']);
-  if (who.code !== 0 || !/Logged in using ChatGPT/i.test(`${who.out}\n${who.stderr}`)) throw new CliError('auth', `login status, exit ${who.code}: ${who.out} ${who.stderr}`);
+  if (who.code !== 0 || !/Logged in using ChatGPT/i.test(`${who.out}\n${who.stderr}`)) throw new CliError('auth', `login status, exit ${who.code}: not signed in with ChatGPT`);
+  return run;
+}
+async function codex(run, { jobDir, model, effort, prompt, images, schema }) {
   const shape = path.join(jobDir, 'schema.json'), files = images.map((p, i) => path.join(jobDir, `image-${i + 1}.${EXT[p.mimeType]}`));
   writeFileSync(shape, JSON.stringify(schema.schema), { mode: 0o600 }); files.forEach((f, i) => writeFileSync(f, Buffer.from(images[i].data, 'base64'), { mode: 0o600 }));
   return run({
     args: ['exec', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', ...TOOLS_OFF, '--sandbox', 'read-only', '-c', 'web_search="disabled"', '-c', 'mcp_servers={}',
       '-c', 'project_doc_max_bytes=0', // no AGENTS.md from the folders above the job either
+      ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []),
       '-C', jobDir, '-m', model, '--json', '--output-schema', shape, ...files.flatMap((f) => ['-i', f]), '-'],
     async session(io) {
       let answer = '', said = '', completed = false, failed = false;
@@ -99,7 +106,7 @@ async function codex(start, { bin, env, jobDir, timeoutMs, model, prompt, images
         if (type === 'error' || type === 'turn.failed') said = String(error?.message ?? message ?? said);
         // An "error" item is only a notice, such as a slower connection being used. Everything else that is not text is a tool.
         else if (item?.type === 'error') said = String(item.message ?? said);
-        else if (item && !['agent_message', 'reasoning'].includes(item.type)) throw new CliError('policy', `${type}: ${item.type}`);
+        else if (item && !['agent_message', 'reasoning'].includes(item.type)) throw new CliError('policy', `${plain(type)}: ${plain(item.type)}`);
         else if (type === 'item.completed' && item?.type === 'agent_message') answer = String(item.text ?? '');
       });
       io.end(`${NO_TOOLS}\n\n${prompt}`);
@@ -109,7 +116,10 @@ async function codex(start, { bin, env, jobDir, timeoutMs, model, prompt, images
   });
 }
 
-const CLIS = { claude, codex };
-/** Resolves to the text of the answer and fails with a CliError. */
-export const askCli = ({ source: { provider, bin }, dataDir, env = process.env, timeoutMs = CLI_TIMEOUT_MS, signal, ...question }) =>
-  runJob({ dataDir, signal }, (jobDir, run) => CLIS[provider]((o) => run({ bin, env, timeoutMs, ...o }), { bin, env, jobDir, timeoutMs, ...question }));
+const CLIS = { claude: { ready: claudeReady, ask: claude }, codex: { ready: codexReady, ask: codex } };
+/** Only looks: every check that comes before a question, and no question. Fails with a CliError. */
+export const checkCli = ({ source: { provider, bin }, dataDir, env = process.env, timeoutMs = CLI_TIMEOUT_MS, signal }, next = () => {}) =>
+  runJob({ dataDir, signal }, async (jobDir, start) => next(await CLIS[provider].ready((o) => start({ bin, env, timeoutMs, ...o }), { bin, env, jobDir, timeoutMs }), jobDir));
+/** Resolves to the text of the answer and fails with a CliError. effort: a level this model has, or nothing. */
+export const askCli = ({ model, effort, prompt, images, schema, ...o }) =>
+  checkCli(o, (run, jobDir) => CLIS[o.source.provider].ask(run, { jobDir, model, effort, prompt, images, schema }));

@@ -1,6 +1,5 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkGate } from './agy.mjs';
 import { createAi } from './ai.mjs';
 import { createApp } from './app.mjs';
 import { createAuth } from './auth.mjs';
@@ -23,18 +22,18 @@ const { host, port, monthlyBudgetUsd } = config;
 try { files = createFiles(config.dataDir); db = openDb(path.join(files.root, 'hair.db')); } catch (e) { stop(`Hair Studio did not start.\nIt cannot write to its data folder ${config.dataDir} (${e.message}).`); }
 
 const log = (line) => console.error(redact(line, config.ai.secrets));
-const ai = createAi({ config: config.ai, db, monthlyBudgetUsd, dataDir: files.root });
+const ai = createAi({ config: config.ai, db, monthlyBudgetUsd, dataDir: files.root, log });
 const queue = createQueue({ db, handlers: createHandlers({ db, files, ai }), log });
 const app = createApp({ db, files, queue, ai, log, auth: createAuth({ password: config.password }), hosts: config.hosts, trustProxy: config.trustProxy });
 
 // The port first: a second copy started by mistake stops here, before it touches the first one's jobs.
 app.on('error', (e) => stop(`Hair Studio cannot listen on ${host}:${port}: ${e.code}`));
 app.listen(port, host, () => {
-  if (Object.values(ai.status).some((layer) => Object.values(layer.sources).some((s) => s.provider === 'agy'))) try { checkGate(); } catch (e) { log(`agy jobs are off: ${e.detail}`); } // asked again before every job until it works
+  ai.warm(); // it also logs what cannot be used, and why
   cleanDeadJobDirs(files.root).catch((e) => log(`old job folders: ${e.message}`)); // it touches nothing of this server's, so new jobs need not wait
   queue.open();
   console.log(`Hair Studio is running. Open ${[...config.hosts].map((h) => `http://${h}/`).join(' or ')}`);
-  for (const [name, layer] of [['Pictures', ai.status.image], ['Analysis and notes', ai.status.text]]) console.log(`${name}: ${layer.state === 'ready' ? `${layer.label}, ${layer.model} (${layer.mode})` : layer.error}`);
+  for (const [name, { state, error, current }] of [['Pictures', ai.status.image], ['Analysis and notes', ai.status.text]]) console.log(`${name}: ${state !== 'ready' ? error : current ? `${current.provider}, ${current.model || current.quality} (${current.mode})` : 'nothing picked yet'}`);
 });
 
 let closing = false;

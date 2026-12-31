@@ -2,7 +2,7 @@
 // variables, and limits on time and output. Nothing of it is left behind when runJob returns.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
@@ -10,9 +10,32 @@ import { StringDecoder } from 'node:string_decoder';
 export const CLI_TIMEOUT_MS = 180_000, REPORT_TIMEOUT_MS = 15_000;
 const MAX_OUTPUT = 2 * 1024 * 1024, STDERR_TAIL = 8 * 1024, GRACE_MS = 3000, DEAD_WAIT_MS = 5000;
 
-/** code says what went wrong, detail is for the server log only and may hold anything the program wrote. */
+/**
+ * code says what went wrong, detail is for the server log only. It is always worded here: never a path, and never what a program wrote,
+ * which could hold an account, a token or a folder name.
+ */
 export class CliError extends Error {
   constructor(code, detail = '') { super(code); this.code = code; this.detail = String(detail); }
+}
+/** The one thing of a program's own that may go into a detail: a short name, such as a plan or a tool. "?" for anything else. */
+export const plain = (s) => (typeof s === 'string' && /^[\w.-]{1,120}$/.test(s) ? s : '?');
+/**
+ * The bytes of a sign-in or settings file, or null when there is none. Looked at and read through one handle, and never through a link.
+ * sound: throws when the file is no good for another reason, given what fstat says. name: how to call it, since its path is never told.
+ */
+export function readRegular(file, name, sound = () => {}) {
+  const no = (why) => new CliError('auth', `${name}: ${why}`), check = (st) => { if (!st.isFile()) throw no('not a regular file'); sound(st); };
+  let seen, fd;
+  try {
+    seen = lstatSync(file); check(seen); // of the link itself, never of what it points to
+    fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const open = fstatSync(fd); check(open); if (open.ino !== seen.ino || open.dev !== seen.dev) throw no('replaced while it was read');
+    return readFileSync(fd);
+  } catch (e) {
+    if (e instanceof CliError) throw e;
+    if (!seen && e.code === 'ENOENT') return null;
+    throw no(e.code ?? 'cannot be read');
+  } finally { if (fd !== undefined) closeSync(fd); }
 }
 
 /** Which of the codes a program's own words mean. */
@@ -22,8 +45,8 @@ export function classify(text, fallback = 'crashed') {
   if (/model\b.{0,120}(?:not (?:exist|found|supported|available)|no access)/i.test(text)) return 'model';
   return fallback;
 }
-/** A program that ended before it should have. */
-export const ended = ({ code, stderr }, said = '') => new CliError(classify(`${said}\n${stderr}`), `exit ${code}: ${stderr} ${said}`);
+/** A program that ended before it should have. Its words only decide which code it gets. */
+export const ended = ({ code, stderr }, said = '') => new CliError(classify(`${said}\n${stderr}`), `exit ${code}`);
 /** One line of its output as an object. Anything else it prints is not for us. */
 export const event = (line) => { try { const e = JSON.parse(line); return e !== null && typeof e === 'object' ? e : {}; } catch { return {}; } };
 
@@ -123,7 +146,7 @@ async function start(jobDir, left, { bin, args, session, env = process.env, set,
   try {
     child = spawn(bin, args, { cwd: jobDir, env: childEnv(env, set), shell: false, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
     if (child.pid) { live.add(child.pid); noteOwner(jobDir, child.pid, bin); }
-    child.on('error', (e) => fail(new CliError(['ENOENT', 'EACCES'].includes(e.code) ? 'not_found' : 'crashed', e.message)));
+    child.on('error', (e) => fail(new CliError(['ENOENT', 'EACCES'].includes(e.code) ? 'not_found' : 'crashed', `could not be started: ${e.code}`)));
     // The program itself is done: whatever it started and left behind ends too, and with it the last hold on the pipes.
     child.on('exit', () => killGroup(child.pid));
     timer = setTimeout(() => fail(new CliError('timeout')), timeoutMs); signal?.addEventListener('abort', onAbort, { once: true });
@@ -162,11 +185,13 @@ export const forgetFlags = () => { checked = new Set(); };
 /**
  * Asks a program for its help text, once per program, and refuses it when a switch that keeps it shut in is not there:
  * a version that ignores one, or never had it, would run with tools or personal settings on. Nothing is sent to a model for this.
+ * A switch counts only where the help lists it: at the start of a line, after its short form at most, and followed by its value, its description or
+ * nothing. A sentence about it ("WARNING: --safe-mode is not supported") does not. onStderr: for a program that prints its help there and nothing on stdout.
  */
-export async function checkFlags(run, bin, args, flags, o) {
+export async function checkFlags(run, bin, args, flags, { onStderr = false, ...o } = {}) {
   const key = `${bin} ${args.join(' ')}`; if (checked.has(key)) return;
-  const { out, stderr, code } = await report(run, args, o), help = `${out}\n${stderr}`;
-  const missing = flags.filter((f) => !new RegExp(`(?<![\\w-])${f}(?![\\w-])`).test(help));
-  if (code !== 0 || missing.length) throw new CliError('flags', `${key}: exit ${code}, missing ${missing.join(' ') || 'nothing'}`);
+  const { out, stderr, code } = await report(run, args, o), help = onStderr && !out.trim() ? stderr : out;
+  const missing = flags.filter((f) => !new RegExp(`^[ \\t]{0,8}(?:--?[\\w-]+,[ \\t]+)*${f}(?=\\r?$|,|=|[ \\t]{2}|[ \\t]+[<[])`, 'm').test(help));
+  if (code !== 0 || missing.length) throw new CliError('flags', `${args.join(' ')}: exit ${code}, missing ${missing.join(' ') || 'nothing'}`);
   checked.add(key);
 }

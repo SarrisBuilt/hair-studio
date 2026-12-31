@@ -64,8 +64,13 @@ export function tempDir(t) {
 }
 /** Keys of every kind in the server's own environment. None of them may ever reach a CLI. */
 export const LEAKS = { GEMINI_API_KEY: 'leak-1-gemini', GOOGLE_API_KEY: 'leak-2-google', OPENAI_API_KEY: 'leak-3-openai', ANTHROPIC_API_KEY: 'leak-4-anthropic', AI_API_KEY: 'leak-5-any', GOOGLE_APPLICATION_CREDENTIALS: 'leak-6', ANTHROPIC_AUTH_TOKEN: 'leak-7', CODEX_API_KEY: 'leak-8', APP_PASSWORD: 'leak-9', NODE_OPTIONS: '' };
+/** A sign-in token as text: header and claims are JSON text, whatever is in them. */
+export const jwt = (claims, header = '{"alg":"RS256","typ":"JWT"}') => [header, claims, 'signature'].map((s) => Buffer.from(s).toString('base64url')).join('.');
 /** What codex keeps for a ChatGPT sign-in, with a token that lasts for `hours`. */
-export const codexAuth = (more = {}, hours = 48) => JSON.stringify({ auth_mode: 'chatgpt', OPENAI_API_KEY: null, tokens: { access_token: `x.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + hours * 3600 })).toString('base64url')}.x`, refresh_token: 'r' }, ...more });
+export const codexAuth = (more = {}, hours = 48) => JSON.stringify({ auth_mode: 'chatgpt', OPENAI_API_KEY: null, tokens: { access_token: jwt(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + hours * 3600 })), refresh_token: 'r' }, ...more });
+/** The 15 Gemini models agy lists on a Team plan, next to two it may not use here. */
+export const AGY_MODELS = [...['Neon', 'Helium', 'Hydrogen'].flatMap((m) => ['Low', 'Medium', 'High', 'XHigh'].map((e) => [m, e])), ...['Low', 'Medium', 'High'].map((e) => ['Carbon', e])].map(([m, e]) => ({ modelId: `gemini-${m}-${e}`.toLowerCase(), name: `Gemini ${m} (${e})` }));
+export const OTHER_MODELS = [{ modelId: 'claude-x', name: 'Other maker' }, { modelId: 'gemini-neon-orchestrator', name: 'Gemini Neon Orchestrator' }];
 /** A home folder with agy, claude and codex in its PATH, all of them stand-ins and signed in. conf steers what they do. */
 export function sandbox(t, conf = {}) {
   forgetFlags(); // they go by the same names in every sandbox
@@ -83,13 +88,13 @@ export const alive = (pid) => { try { process.kill(pid, 0); return !/^State:\s+Z
 /** settings: the AI part of .env. sb: a sandbox, for the CLIs. */
 export function build(t, { dataDir = tempDir(t), fake = fakeGemini(), apiKey = KEY, settings = { GEMINI_API_KEY: apiKey }, sb, monthlyBudgetUsd = 100, handlers, log = () => {}, timeoutMs = 20_000 } = {}) {
   const files = createFiles(dataDir), db = openDb(path.join(dataDir, 'hair.db'));
-  const ai = createAi({ config: readAi(settings), db, monthlyBudgetUsd, fetchImpl: fake.fetch, dataDir: files.root, env: sb?.env ?? {}, timeoutMs });
+  const ai = createAi({ config: readAi(settings), db, monthlyBudgetUsd, fetchImpl: fake.fetch, dataDir: files.root, env: sb?.env ?? {}, timeoutMs, log });
   const queue = createQueue({ db, handlers: handlers ?? createHandlers({ db, files, ai }), log });
   return { files, db, ai, queue, fake, sb, dataDir };
 }
 /** The whole app on a loopback port, with a small client that behaves like the phone's browser, cookies included. */
 export async function serve(t, { password, trustProxy, moreHosts = [], log = () => {}, ...opts } = {}) {
-  const parts = build(t, opts), hosts = new Set(moreHosts), auth = createAuth({ password });
+  const parts = build(t, { ...opts, log }), hosts = new Set(moreHosts), auth = createAuth({ password });
   const app = createApp({ ...parts, auth, hosts, trustProxy, log });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   const { port } = app.address(), origin = `http://127.0.0.1:${port}`; hosts.add(`127.0.0.1:${port}`);

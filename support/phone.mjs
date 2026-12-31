@@ -8,14 +8,14 @@ export function phone({ fetch, saved = {} }) {
   const els = new Map(), store = new Map(Object.entries(saved));
   const element = () => {
     const on = {}, attrs = {};
-    return { on, attrs, innerHTML: '', textContent: '', value: '', placeholder: '', hidden: false, disabled: false, inert: false, open: false, dataset: {}, children: [], style: { setProperty() {} }, classList: { toggle() {} },
+    return { on, attrs, checked: false, showModal() { this.open = true; }, close() { this.open = false; }, innerHTML: '', textContent: '', value: '', placeholder: '', hidden: false, disabled: false, inert: false, open: false, dataset: {}, children: [], style: { setProperty() {} }, classList: { toggle() {} },
       addEventListener: (type, fn) => { on[type] = fn; }, setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: (k) => { delete attrs[k]; }, getAttribute: (k) => attrs[k] ?? null, append() {}, remove() {}, contains: () => false, focus() {}, select() {}, querySelector: () => null, querySelectorAll: () => [] };
   };
   const find = (s) => { if (!els.has(s)) els.set(s, element()); return els.get(s); };
   const heard = {};
   const document = { hidden: false, documentElement: element(), body: element(), activeElement: null, addEventListener: (type, fn) => { (heard[type] ??= []).push(fn); }, createElement: element, querySelector: find, querySelectorAll: () => [] };
   const context = vm.createContext({ document, fetch, console, history: { replaceState() {}, pushState() {}, back() {} }, addEventListener() {}, scrollTo() {}, clearTimeout,
-    localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) }, setTimeout: (fn, ms) => setTimeout(fn, ms).unref() });
+    localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) }, setTimeout: (fn, ms) => setTimeout(fn, ms).unref() });
   vm.runInContext(SOURCE, context);
   /** Sends an event to what the page listens for on the whole document. */
   const fire = (type, target) => Promise.all((heard[type] ?? []).map((fn) => fn({ target, preventDefault() {} })));

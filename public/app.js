@@ -1,7 +1,7 @@
 // Hair Studio on the phone. One state from the server, redrawn piece by piece only where it changed.
 const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } }, del: (k) => { try { localStorage.removeItem(k); } catch { /* private mode */ } } };
 
 const STAR = '<svg class="star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"/></svg>';
 const BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
@@ -15,7 +15,7 @@ const CATS = [['all', 'All'], ['ai', 'AI Picks'], ['short', 'Short'], ['medium',
 
 const EMPTY = { active_jobs: 0, configured: true, ai: null, budget: null, image_usd: null, photo_sets: [], renders: [] };
 let state = EMPTY, styles = [], tweaks = {}, loaded = false, auth = null;
-const ui = { tab: store.get('tab') || 'photos', theme: store.get('theme') === 'light' ? 'light' : 'dark', set: store.get('set'), cat: 'all', fav: false, beard: 'keep', quality: store.get('quality') === 'pro' ? 'pro' : 'standard', angle: 'front', detail: null, barber: false, picked: {}, saved: {}, sending: new Set() };
+const ui = { tab: store.get('tab') || 'photos', theme: store.get('theme') === 'light' ? 'light' : 'dark', set: store.get('set'), cat: 'all', fav: false, beard: 'keep', angle: 'front', detail: null, barber: false, picked: {}, sending: new Set(), links: null, looking: false };
 /** Sets 'dark' or 'light' on the page and the browser's own bars. The button shows the theme it switches to. */
 function applyTheme(t) {
   const light = t === 'light', b = $('#themeBtn'), label = `Switch to ${light ? 'dark' : 'light'} theme`;
@@ -35,21 +35,73 @@ const picksOf = (s) => (s?.analysis && pickedGroup(s) === modeOf(s) ? s.analysis
 const GROUP_NAME = { mens: "men's", womens: "women's" };
 const setRenders = () => state.renders.filter((r) => r.photo_set_id === currentSet()?.id);
 const byId = (id) => state.renders.find((r) => r.id === id);
-// ---- who does the AI work: kind is 'text' (analysis, notes) or 'image' (pictures) ----
-const recall = (k) => ui.saved[k] ?? store.get(k), remember = (k, v) => { ui.saved[k] = v; store.set(k, v); };
-const layerOf = (kind) => state.ai?.[kind] ?? { state: state.configured === false ? 'disabled' : 'ready', mode: null, modes: [], sources: {}, error: null };
+// ---- who does the AI work: kind is 'text' (analysis, notes) or 'image' (pictures). The server keeps the pick, this page shows it. ----
+/** A server that was not restarted since this page is newer says it differently: then everything works, and there is nothing to pick. */
+const layerOf = (kind) => (Array.isArray(state.ai?.[kind]?.sources) ? state.ai[kind] : { state: 'ready', error: null, current: null, sources: [] });
 const works = (kind) => layerOf(kind).state === 'ready';
-/** 'api' or 'subscription': the one picked on this device, else the one the server starts with. A pick the server no longer has stays the pick: who pays never changes by itself. */
-const modeFor = (kind) => recall(`${kind}Mode`) || layerOf(kind).mode;
-/** The source in use, or null when it is not there. */
-const sourceOf = (kind) => { const l = layerOf(kind), m = modeFor(kind); return l.modes.includes(m) ? l.sources[m] : null; };
-const modelKey = (kind, s) => `${kind}Model:${s.mode}:${s.provider}`;
-/** The model picked for that source, or null. For pictures only one beside Standard and Pro: those two are the quality buttons. */
-const pickedModel = (kind) => { const s = sourceOf(kind), m = s && recall(modelKey(kind, s)); return m && ![s.standardModel, s.proModel].includes(m) ? m : null; };
-/** What goes along with a request, so that it runs on what the screen shows. A pick that is gone goes along too, and the server turns it away. */
+/** { mode, provider, model, effort } or, for pictures, { mode, provider, model, quality }, where model "" stands for Standard or Pro. A pick that is gone stays the pick: who pays never changes by itself. */
+const pickOf = (kind) => layerOf(kind).current;
+/** The source in use, or null when it is not there any more. */
+const sourceOf = (kind) => { const { current: c, sources } = layerOf(kind); return sources.find((s) => s.mode === c?.mode && s.provider === c.provider) ?? null; };
+const quality = () => pickOf('image')?.quality ?? (store.get('quality') === 'pro' ? 'pro' : 'standard');
+/** The picture model beside Standard and Pro, when one is picked. */
+const extraModel = () => pickOf('image')?.model || null;
+// ---- picks from version 1.1, which every browser kept for itself: textMode, textModel:<mode>:<provider>, the same for image, and quality ----
+const V1_PROVIDERS = { api: ['gemini', 'openai', 'anthropic', 'openai-compatible'], subscription: ['agy', 'claude', 'codex'] };
+const v1Models = (kind) => Object.entries(V1_PROVIDERS).flatMap(([mode, names]) => names.map((provider) => ({ mode, provider, key: `${kind}Model:${mode}:${provider}` })));
+/** What this browser had picked in 1.1: a pick as the server keeps them, null when there is none, or false when it cannot be told or is not there now. */
+function v1Pick(kind, { current, sources, enabled_sources: enabled }) {
+  const mode = store.get(`${kind}Mode`), pro = kind === 'image' && store.get('quality') === 'pro', named = v1Models(kind).filter((x) => store.get(x.key) !== null);
+  let s;
+  if (mode) {
+    // 1.1 had one source per mode and did not write down which. A model picked there names it; otherwise it has to be the only one that is on.
+    // One that is on but cannot run now counts too: it may be the one, and the others do not take its place because it failed.
+    const known = named.filter((x) => x.mode === mode), hits = enabled.filter((x) => x.mode === mode && (!known.length || known.some((k) => k.provider === x.provider)));
+    s = hits.length === 1 && sources.find((x) => x.mode === mode && x.provider === hits[0].provider); if (!s) return false;
+  } else s = sources.find((x) => x.mode === current?.mode && x.provider === current.provider);
+  const model = s && store.get(`${kind}Model:${s.mode}:${s.provider}`); if (!s || !(mode || model || pro)) return null;
+  const { provider } = s, extra = model && ![s.standardModel, s.proModel].includes(model) ? model : '', cap = s.models.find((m) => m.id === (kind === 'text' ? model || s.model : extra || (pro ? s.proModel : s.standardModel)));
+  if (!cap) return false;
+  return kind === 'text' ? { mode: s.mode, provider, model: cap.id, effort: cap.id === s.model ? s.effort : cap.defaultEffort } : { mode: s.mode, provider, model: extra, quality: pro ? 'pro' : 'standard' };
+}
+/**
+ * The server's word on the AI, with a pick from 1.1 on top until somebody makes a new one: on this phone only, because another phone may have had another.
+ * One that cannot be matched pauses that kind of work. It never becomes whatever the server starts with: that could be a key, and a bill.
+ */
+function withV1(ai) {
+  for (const kind of ['text', 'image']) {
+    const l = ai?.[kind]; if (!Array.isArray(l?.sources) || !l.sources.length) continue; // nothing there to go wrong with, and the server says why
+    if (l.picked) { for (const k of [`${kind}Mode`, ...v1Models(kind).map((x) => x.key), ...(kind === 'image' ? ['quality'] : [])]) store.del(k); continue; }
+    const pick = v1Pick(kind, l);
+    if (pick) Object.assign(l, { current: pick, state: 'ready', error: null });
+    else if (pick === false) Object.assign(l, { current: null, state: 'unavailable', error: 'What this phone used before the update is not available now, so this is paused. Pick a provider to go on.' });
+  }
+  return ai;
+}
+/** What goes along with a request, so that it runs on what the screen shows. While that cannot run, nothing is asked at all. */
 function choice(kind) {
-  const s = sourceOf(kind), m = pickedModel(kind); if (!s) return layerOf(kind).modes.length ? { [`${kind}_mode`]: modeFor(kind) } : {};
-  return kind === 'text' ? { text_mode: s.mode, text_model: m ?? s.model } : { image_mode: s.mode, ...(m ? { image_model: m } : {}) };
+  if (!works(kind)) throw new Error(layerOf(kind).error);
+  const c = pickOf(kind); if (!c) return {};
+  return kind === 'text' ? { text_mode: c.mode, text_provider: c.provider, text_model: c.model, text_effort: c.effort } : { image_mode: c.mode, image_provider: c.provider, ...(c.model ? { image_model: c.model } : {}) };
+}
+let saving = Promise.resolve(), unsaved = 0;
+/** Shows a pick at once and keeps it on the server, one after the other in the order they were made. */
+function keep(kind, pick) {
+  Object.assign(state.ai[kind], { current: pick, state: 'ready', error: null }); unsaved++; draw();
+  saving = saving.then(() => api('POST', '/api/ai/settings', { [kind]: pick })).catch((e) => { if (!locked()) toast(e.message, true); }).then(() => { if (!--unsaved) return refresh(); });
+  return saving;
+}
+/** One of the menus was used, on the page or in Settings: part is 'provider', 'model' or 'effort'. */
+function choose(kind, part, value) {
+  const [mode, provider] = value.split(':'), s = part === 'provider' ? layerOf(kind).sources.find((x) => x.mode === mode && x.provider === provider) : sourceOf(kind), c = pickOf(kind);
+  if (!s) return draw();
+  if (kind === 'image') {
+    const preset = value === s.standardModel ? 'standard' : value === s.proModel ? 'pro' : null; // the quality buttons under another name
+    return keep(kind, { mode: s.mode, provider: s.provider, model: part === 'provider' || preset ? '' : value, quality: preset ?? quality() });
+  }
+  if (part === 'provider') return keep(kind, { mode, provider, model: s.model, effort: s.effort });
+  if (part === 'effort') return keep(kind, { ...c, effort: value });
+  const { efforts, defaultEffort } = s.models.find((m) => m.id === value); return keep(kind, { ...c, model: value, effort: efforts.includes(c.effort) ? c.effort : defaultEffort });
 }
 /** Buttons that need the AI are off until the server has a source for it. */
 const off = (kind) => (works(kind) ? '' : ' disabled');
@@ -60,6 +112,7 @@ const price = (model) => { const usd = sourceOf('image')?.usd?.[model]; return u
 const QUALITY = [['standard', 'Standard'], ['pro', 'Pro']];
 
 function toast(text, bad = false) {
+  if ($('#settings').open) { $('#settingsNote').textContent = text; return; } // it covers the toasts
   const t = document.createElement('div'); t.className = `toast${bad ? ' bad' : ''}`; t.textContent = text; $('#toasts').append(t);
   while ($('#toasts').children.length > 3) $('#toasts').firstChild.remove();
   setTimeout(() => t.remove(), bad ? 6000 : 2800);
@@ -75,7 +128,7 @@ async function api(method, url, body) {
   return data;
 }
 let timer = 0, asking = null, offline = false, again = false;
-/** Reads the state now and, while anything is running, again every 2.5 seconds. Stops when idle or hidden. */
+/** Reads the state now and, while anything is running or a sign-in is still being looked at, again every 2.5 seconds. Stops when idle or hidden. */
 function refresh() {
   if (asking) { again = true; return asking; } // callers share one loop and resolve only after the replacement read commits
   clearTimeout(timer);
@@ -93,12 +146,13 @@ function refresh() {
           if (isBusy(was) && r.status === 'failed') toast(`${r.style_name}: ${r.error}`, true);
         }
         if (again) continue; // out of date already, and the next one is about to be read
+        next.ai = unsaved ? state.ai : withV1(next.ai); // a pick still on its way is newer
         state = next; loaded = true; offline = false; draw();
       } catch (e) { if (locked()) break; if (!offline) toast(e.message, true); offline = true; }
     } while (again);
   })().finally(() => {
     asking = null;
-    if (!document.hidden && !locked() && (state.active_jobs > 0 || offline)) timer = setTimeout(refresh, offline ? 6000 : 2500);
+    if (!document.hidden && !locked() && (state.active_jobs > 0 || offline || layerOf('text').checking || layerOf('image').checking)) timer = setTimeout(refresh, offline ? 6000 : 2500);
   });
   return asking;
 }
@@ -124,8 +178,8 @@ function showPicked(el, url) { el.classList.toggle('has', !!url); $('img', el)?.
 document.addEventListener('change', async (e) => {
   const t = e.target;
   if (t.id === 'setSelect') { chooseSet(t.value); return; }
-  if (t.id === 'textModel') { remember(modelKey('text', sourceOf('text')), t.value); draw(); return; }
-  if (t.id === 'imageModel') { chooseImageModel(t.value); return; }
+  if (t.dataset.choose) { await choose(t.dataset.kind, t.dataset.choose, t.value); return; }
+  if (t.dataset.sub) { await loadSettings('POST', '/api/ai/settings', { [`${t.dataset.sub}_subscriptions`]: { [t.dataset.provider]: t.checked } }); return; }
   if (t.dataset.pick) {
     const file = t.files[0], setId = currentSet()?.id; t.value = ''; if (!file) return; // the set on screen now: opening the picture takes a moment
     try {
@@ -172,7 +226,7 @@ async function tryOn(what, name) {
   if (!s) { toast('Add a front selfie first', true); go('photos'); return false; }
   let ok = false;
   await act(`try-${JSON.stringify(what).slice(0, 120)}`, async () => {
-    await api('POST', '/api/renders', { photo_set_id: s.id, ...what, ...choice('image'), options: { lockNaturalHair: $('#optLock').checked, allowGrowOut: $('#optGrow').checked, beardMode: ui.beard, quality: ui.quality, renderSide: $('#optSide').checked } });
+    await api('POST', '/api/renders', { photo_set_id: s.id, ...what, ...choice('image'), options: { lockNaturalHair: $('#optLock').checked, allowGrowOut: $('#optGrow').checked, beardMode: ui.beard, quality: quality(), renderSide: $('#optSide').checked } });
     ok = true; toast(`${name} is in the queue`);
   });
   return ok;
@@ -226,51 +280,60 @@ function drawBusy() {
   const first = busy.findLast((r) => r.status !== 'queued') ?? busy.at(-1);
   if (first) put(tray, `<span>${esc(first.style_name)}: ${STATUS[first.status].replace('...', '')}${busy.length > 1 ? `, ${busy.length - 1} more` : ''}</span>`);
 }
-const MODES = { subscription: 'Subscription', api: 'API key' };
-const GONE = 'The source picked on this device is not set up on the server any more. Pick one above to go on.';
+const MODES = { subscription: 'subscription', api: 'API key' };
+const EFFORTS = { default: 'Default', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' };
+const GONE = 'The AI picked for this is turned off or not set up any more. Pick a provider above to go on.';
 /** A model picked earlier and gone since then stays in the menu, marked, until another one is picked. */
-const options = (models, now) => (models.includes(now) ? models : [now, ...models]).map((m) => `<option value="${esc(m)}"${m === now ? ' selected' : ''}>${esc(m)}${models.includes(m) ? '' : ' (not offered any more)'}</option>`).join('');
+const modelOptions = (models, now, checking) => [...(models.some((m) => m.id === now) ? [] : [{ id: now, label: `${now}${checking ? '' : ' (not offered any more)'}` }]), ...models].map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
 const billing = (s, paid) => (s.billing === 'subscription' ? `Runs on the subscription signed in to ${s.label} on the server. What it uses is not tracked here.` : paid);
-function drawSource(kind) {
-  const l = layerOf(kind), now = sourceOf(kind), el = $(`#${kind}Source`);
-  el.hidden = l.modes.length < 2 && !(l.modes.length && !now); // one is enough to choose from when the pick is gone
-  put(el, l.modes.map((m) => `<button type="button" role="radio" data-act="source" data-kind="${kind}" data-mode="${m}" aria-checked="${m === now?.mode}">${MODES[m]}</button>`).join(''));
+/** Provider, model and effort menus of one kind. at: '' for the ones on the page, 's-' for the same ones in Settings. */
+function drawMenus(at, kind) {
+  const { sources, checking } = layerOf(kind), s = sourceOf(kind), el = (part) => $(`#${at}${kind}${part}`), menu = (part, html, value) => { const m = el(part); put(m, html); m.value = value; m.disabled = !html; };
+  menu('Provider', `${s || !sources.length ? '' : '<option value="">Pick one</option>'}${sources.map((x) => `<option value="${x.mode}:${x.provider}">${esc(x.label)} (${MODES[x.mode]})</option>`).join('')}`, s ? `${s.mode}:${s.provider}` : '');
+  const model = s && (kind === 'text' ? pickOf(kind).model : extraModel() ?? modelFor(s, quality())); menu('Model', s ? modelOptions(s.models, model, checking) : '', model ?? '');
+  if (kind === 'text') { const levels = s?.models.find((m) => m.id === model)?.efforts ?? []; el('EffortRow').hidden = levels.length < 2; menu('Effort', levels.map((x) => `<option value="${x}">${EFFORTS[x]}</option>`).join(''), pickOf(kind)?.effort ?? ''); }
 }
-/** Source, model and quality, for both kinds of work. */
+/** Provider, model, effort and quality, for both kinds of work. */
 function drawAi() {
-  const t = sourceOf('text'), i = sourceOf('image'), extra = pickedModel('image');
-  drawSource('text'); drawSource('image');
-  $('#textAi').hidden = !layerOf('text').modes.length; $('#textModel').disabled = !t;
-  if (t) { const m = pickedModel('text') ?? t.model; put($('#textModel'), options(t.models, m)); $('#textModel').value = m; } else put($('#textModel'), '');
-  $('#textHint').textContent = t ? billing(t, `Runs on your ${t.label} API key.`) : GONE;
-  put($('#quality'), QUALITY.map(([k, n]) => `<button type="button" role="radio" data-act="quality" data-quality="${k}" aria-checked="${!extra && ui.quality === k}">${n}${i ? price(modelFor(i, k)) : ''}</button>`).join(''));
-  $('#imageModelRow').hidden = !extra && !i?.models.some((m) => ![i.standardModel, i.proModel].includes(m));
-  if (i) { const m = extra ?? modelFor(i, ui.quality); put($('#imageModel'), options(i.models, m)); $('#imageModel').value = m; }
-  $('#imageHint').textContent = i ? billing(i, `Estimated price per picture${extra ? `${price(extra)}` : ''}. A side view is a second picture.`) : layerOf('image').modes.length ? GONE : 'A side view is a second picture.';
+  const t = sourceOf('text'), i = sourceOf('image'), extra = extraModel(), many = (kind) => layerOf(kind).sources.length;
+  for (const at of ['', 's-']) for (const kind of ['text', 'image']) drawMenus(at, kind);
+  $('#textAi').hidden = !many('text'); $('#textProviderRow').hidden = many('text') < 2 && !!t; $('#imageProviderRow').hidden = many('image') < 2 && (!!i || !many('image')); // one is enough to choose from when the pick is gone
+  put($('#quality'), QUALITY.map(([k, n]) => `<button type="button" role="radio" data-act="quality" data-quality="${k}" aria-checked="${!extra && quality() === k}"${i ? '' : ' disabled'}>${n}${i ? price(modelFor(i, k)) : ''}</button>`).join(''));
+  $('#imageModelRow').hidden = !extra && !i?.models.some((m) => ![i.standardModel, i.proModel].includes(m.id));
+  const hints = { text: t ? billing(t, `Runs on your ${t.label} API key.`) : many('text') ? GONE : '', image: i ? billing(i, `Estimated price per picture${extra ? `${price(extra)}` : ''}. A side view is a second picture.`) : many('image') ? GONE : 'A side view is a second picture.' };
+  for (const at of ['', 's-']) for (const kind of ['text', 'image']) $(`#${at}${kind}Hint`).textContent = hints[kind];
 }
-/** Standard and Pro are the quality buttons under another name; any other model stands beside them. */
-function chooseImageModel(model) {
-  const s = sourceOf('image'); if (!s) return;
-  if (model === s.standardModel || model === s.proModel) setQuality(model === s.standardModel ? 'standard' : 'pro');
-  else { remember(modelKey('image', s), model); draw(); }
+// ---- Settings: which subscriptions this app may use, and what it uses when nothing else is picked ----
+const KEY_STATUS = { on: 'Set in .env, ready to use.', unused: 'Set in .env, but not offered for pictures: IMAGE_PROVIDER=agy leaves it out. Add AGY_IMAGE_ENABLED=1 to offer both.', none: 'Not set. To use one, add GEMINI_API_KEY to .env and restart Hair Studio.' };
+function drawSettings() {
+  for (const [kind, provider] of [['text', 'agy'], ['text', 'claude'], ['text', 'codex'], ['image', 'agy']]) {
+    const c = ui.links?.connections[kind].find((x) => x.provider === provider), box = $(`#sub-${kind}-${provider}`);
+    box.checked = !!c?.enabled; box.disabled = !c || (!c.enabled && !c.connected); // off always works, on needs a sign-in that is there
+    $(`#why-${kind}-${provider}`).textContent = c ? c.connected ? 'Connected' : c.message ?? 'Not checked yet' : ui.looking ? 'Checking...' : layerOf(kind).error ?? 'Not checked yet';
+  }
+  $('#keyStatus').textContent = ui.links ? KEY_STATUS[ui.links.gemini_api_key] : 'Checking...';
+  $('#recheck').disabled = ui.looking; $('#recheck').textContent = ui.looking ? 'Checking...' : 'Refresh';
 }
-function setQuality(quality) {
-  const s = sourceOf('image'); ui.quality = quality; store.set('quality', quality);
-  if (s) remember(modelKey('image', s), ''); // back from another model
-  draw();
+/** Reads or changes the settings. The answer is always the whole of them. */
+async function loadSettings(method, url, body) {
+  if (ui.looking) return drawSettings(); // puts a switch back that was tapped meanwhile
+  ui.looking = true; $('#settingsNote').textContent = 'Checking the sign-ins on the server...'; draw();
+  try { await saving; ui.links = await api(method, url, body); if (!unsaved) state.ai = withV1(ui.links.ai); $('#settingsNote').textContent = body ? 'Saved.' : ''; } catch (e) { if (!locked()) toast(e.message, true); }
+  ui.looking = false; draw(); await refresh();
 }
 /** The parts that stand in the page itself: price strip, setup note, sign-in, the AI choices and the buttons that need them. */
 function drawFixed() {
   const b = state.budget, usd = (n) => `$${n.toFixed(2)}`, broken = ['image', 'text'].filter((k) => !works(k));
   $('#setup').hidden = !broken.length;
-  $('#setupWhy').textContent = broken.map((k) => `${k === 'image' ? 'Pictures' : 'Analysis and notes'}: ${layerOf(k).state === 'invalid' ? layerOf(k).error : 'not set up yet.'}`).join(' ');
+  $('#setupWhy').textContent = broken.map((k) => `${k === 'image' ? 'Pictures' : 'Analysis and notes'}: ${layerOf(k).state === 'disabled' ? 'not set up yet.' : layerOf(k).error}`).join(' ');
   $('#stealGo').disabled = !ui.picked.ref || !works('image'); $('#customGo').disabled = !works('image');
-  drawAi();
-  const modes = ['text', 'image'].flatMap((k) => layerOf(k).modes), paid = !modes.length || modes.includes('api') || !!b?.spent_usd;
+  drawAi(); drawSettings();
+  const modes = ['text', 'image'].flatMap((k) => layerOf(k).sources.map((s) => s.mode)), paid = !modes.length || modes.includes('api') || !!b?.spent_usd;
   $('#meter').hidden = !b;
   if (b) put($('#meter'), `${paid ? `<span title="Estimated by this app from prices of ${esc(b.as_of)}. Counts API keys only. Your provider's bill is what counts.">This month: ${usd(b.spent_usd)}${b.limit_usd ? ` / ${usd(b.limit_usd)}` : ''} est.</span>` : '<span>Subscription use is not tracked here.</span>'}${auth?.auth_required ? '<button class="link" data-act="signout">Sign out</button>' : ''}`);
   const shut = locked(), was = $('#login').hidden;
   $('#login').hidden = !shut; for (const s of ['#main', '#nav', '#detail', '#barber']) $(s).inert = shut;
+  $('#settingsBtn').hidden = shut; if (shut && $('#settings').open) $('#settings').close(); // it would cover the sign-in
   if (shut && was) $('#password').focus();
 }
 function draw() {
@@ -307,7 +370,7 @@ function drawDetail() {
   put($('#dChips'), (tweaks[r.style_group] ?? []).map((t) => `<button type="button" data-act="tweak" data-tweak="${esc(t)}"${off('image')}>${esc(t)}</button>`).join(''));
   put($('#dActs'), r.front ? `<button class="btn primary wide" data-act="barber">Show the ${r.style_group === 'womens' ? 'Stylist' : 'Barber'}</button>` : '');
   $('#tweakGo').disabled = !works('image');
-  const q = r.options.quality, i = sourceOf('image'), extra = pickedModel('image');
+  const q = r.options.quality, i = sourceOf('image'), extra = extraModel();
   $('#tweakHint').textContent = `Makes a new ${extra ? '' : q === 'pro' ? 'Pro ' : 'Standard '}picture${extra ? ` with ${extra}` : ''}${i ? price(extra ?? modelFor(i, q)) : ''}${r.options.renderSide ? ' for each view' : ''}.`;
   el.hidden = false;
 }
@@ -336,8 +399,10 @@ function openCut(id) {
   if (!ui.detail) history.pushState({ layer: 1 }, '');
   ui.detail = id; ui.angle = 'front'; $('#detail').innerHTML = ''; lock(); draw(); $('#detail').scrollTop = 0;
 }
-addEventListener('popstate', () => { if ($('#ask').open) $('#ask').close(); if (ui.barber) ui.barber = false; else ui.detail = null; lock(); draw(); });
+addEventListener('popstate', () => { if ($('#settings').open) { $('#settings').close(); return; } if ($('#ask').open) $('#ask').close(); if (ui.barber) ui.barber = false; else ui.detail = null; lock(); draw(); });
 history.replaceState({}, '');
+$('#settings').addEventListener('cancel', (e) => { e.preventDefault(); history.back(); }); // the Escape key
+$('#settings').addEventListener('click', (e) => { if (e.target === $('#settings')) history.back(); }); // beside it
 
 /** A question with two buttons. Resolves true only on the confirming one. */
 function ask(title, lines, yes, danger = false) {
@@ -358,8 +423,10 @@ const actions = {
   fav: (d) => { ui.fav = d.fav === '1'; draw(); },
   group: (d) => { const id = currentSet().id; if (currentSet().style_group !== d.group) return act('group', async () => { const s = await api('PATCH', `/api/photo-sets/${id}`, { style_group: d.group }); state.photo_sets = state.photo_sets.map((x) => (x.id === id ? s : x)); draw(); }); },
   beard: (d) => { ui.beard = d.beard; $$('#beard button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.beard === ui.beard))); },
-  quality: (d) => setQuality(d.quality),
-  source: (d) => { remember(`${d.kind}Mode`, d.mode); draw(); },
+  quality: (d) => { const s = sourceOf('image'); if (s) return choose('image', 'model', modelFor(s, d.quality)); },
+  settings: () => { $('#settings').showModal(); history.pushState({ layer: 1 }, ''); return loadSettings('GET', '/api/ai/settings'); },
+  'settings-close': () => history.back(),
+  recheck: () => loadSettings('POST', '/api/ai/connections/refresh'),
   signout: () => act('signout', async () => { await api('POST', '/api/auth/logout'); signedOut(); }),
   style: (d) => tryOn({ mode: 'preset', style_key: d.key }, styles.find((s) => s.key === d.key).name),
   pick: (d) => tryOn({ mode: 'ai_pick', pick_id: d.id }, picksOf(currentSet()).find((r) => r.id === d.id).name),
@@ -381,7 +448,7 @@ const actions = {
 };
 /** Nothing of the photos stays on the page once somebody has signed out. */
 function signedOut() {
-  auth = { auth_required: true, authenticated: false }; state = EMPTY; loaded = false; ui.detail = null; ui.barber = false; ui.picked = {};
+  auth = { auth_required: true, authenticated: false }; state = EMPTY; loaded = false; ui.detail = null; ui.barber = false; ui.picked = {}; ui.links = null;
   $('#detail').innerHTML = ''; put($('#barber'), ''); $$('[data-slot] .shot, #refShot').forEach((el) => showPicked(el, null)); $('#saveSet').disabled = true;
   lock(); draw();
 }

@@ -1,6 +1,6 @@
 // A question about photos to OpenAI, Anthropic or any server that speaks the OpenAI API: plain fetch, on the user's own
 // key, each request counted against the monthly limit before it is sent. (Google has a file of its own, gemini.mjs.)
-import { RELOAD } from './ai-config.mjs';
+import { RELOAD, isHeavy } from './ai-config.mjs';
 import { AppError, redact } from './errors.mjs';
 import { actualOtherUsd, estimateOtherUsd } from './pricing.mjs';
 import { createSpend } from './spend.mjs';
@@ -34,12 +34,12 @@ const SAYS_UNSUPPORTED = /unsupported|(?:not|n't) (?:currently )?support|unavail
 // read() returns { text, usage, stop }, where stop is 'refused', 'length' or null. The prompts call the photos "Image 1", "Image 2" and so on.
 const sum = (...n) => n.reduce((a, b) => a + (b ?? 0), 0);
 const chat = (url, limit) => ({
-  request: ({ source, model, prompt, images, schema, mode }) => ({
+  request: ({ source, model, effort, prompt, images, schema, mode, maxOut }) => ({
     url: url(source),
     // Only this provider's own key ever goes here.
     headers: source.apiKey ? { Authorization: `Bearer ${source.apiKey}` } : {},
     body: {
-      model, [limit]: MAX_OUT,
+      model, [limit]: maxOut, ...(effort && { reasoning_effort: effort }),
       messages: [{ role: 'user', content: [...images.flatMap((p, i) => [{ type: 'text', text: `Image ${i + 1}:` }, { type: 'image_url', image_url: { url: `data:${p.mimeType};base64,${p.data}`, detail: 'high' } }]), { type: 'text', text: prompt }] }],
       ...(mode === 'json_schema' && { response_format: { type: 'json_schema', json_schema: { name: schema.name, strict: true, schema: schema.schema } } }),
       ...(mode === 'json_object' && { response_format: { type: 'json_object' } }),
@@ -58,13 +58,13 @@ const ADAPTERS = {
   openai: chat(() => 'https://api.openai.com/v1/chat/completions', 'max_completion_tokens'),
   'openai-compatible': chat((source) => `${source.baseUrl}/chat/completions`, 'max_tokens'),
   anthropic: {
-    request: ({ source, model, prompt, images, schema }) => ({
+    request: ({ source, model, effort, prompt, images, schema, maxOut }) => ({
       url: 'https://api.anthropic.com/v1/messages',
       headers: { 'x-api-key': source.apiKey, 'anthropic-version': '2023-06-01' },
       body: {
-        model, max_tokens: MAX_OUT,
+        model, max_tokens: maxOut,
         messages: [{ role: 'user', content: [...images.flatMap((p, i) => [{ type: 'text', text: `Image ${i + 1}:` }, { type: 'image', source: { type: 'base64', media_type: p.mimeType, data: p.data } }]), { type: 'text', text: prompt }] }],
-        output_config: { format: { type: 'json_schema', schema: schema.schema } },
+        output_config: { format: { type: 'json_schema', schema: schema.schema }, ...(effort && { effort }) },
       },
     }),
     read(reply) {
@@ -93,11 +93,11 @@ export function createHttpText({ fetchImpl = globalThis.fetch, db, monthlyBudget
   }
 
   /** One request, with its own reservation. Until there is a clear answer the reservation stays: the work may have been done, and billed. */
-  async function send({ source, model, prompt, images, schema, mode, signal, timeoutMs }) {
+  async function send({ source, model, effort, prompt, images, schema, mode, signal, timeoutMs }) {
     if (signal?.aborted) throw fail(499, 'Stopped.', 'stopped');
-    const { label } = source, asked = ADAPTERS[source.provider].request({ source, model, prompt, images, schema, mode });
+    const { label } = source, maxOut = isHeavy(effort) ? 4 * MAX_OUT : MAX_OUT, asked = ADAPTERS[source.provider].request({ source, model, effort, prompt, images, schema, mode, maxOut }); // thinking counts as output
     let headers; try { headers = new Headers({ 'Content-Type': 'application/json', ...asked.headers }); } catch { throw fail(502, 'The API key has characters that cannot be sent. Check it in .env.', 'bad_key'); }
-    const est = estimateOtherUsd(source, model, { chars: prompt.length + JSON.stringify(schema).length * 2, images: images.length, maxOut: MAX_OUT });
+    const est = estimateOtherUsd(source, model, { chars: prompt.length + JSON.stringify(schema).length * 2, images: images.length, maxOut });
     const spend = spending.reserve('text', model, est), timeout = AbortSignal.timeout(timeoutMs);
     let res, raw;
     try {
@@ -128,8 +128,8 @@ export function createHttpText({ fetchImpl = globalThis.fetch, db, monthlyBudget
 
   return {
     /** Resolves to the text of the answer, which should be JSON; the caller checks it. */
-    async askJson({ source, model, prompt, images, schema, signal, timeoutMs = 90_000 }) {
-      const { label, outputMode } = source, ask = (mode) => send({ source, model, prompt, images, schema, mode, signal, timeoutMs });
+    async askJson({ source, model, effort, prompt, images, schema, signal, timeoutMs = isHeavy(effort) ? 240_000 : 90_000 }) {
+      const { label, outputMode } = source, ask = (mode) => send({ source, model, effort, prompt, images, schema, mode, signal, timeoutMs });
       let answer;
       if (outputMode !== 'auto') answer = await ask(outputMode);
       else {

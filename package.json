@@ -1,7 +1,7 @@
 {
   "name": "hair-studio",
-  "version": "1.1.0",
-  "description": "Self-hosted haircut try-on for your phone, on your own API key or a subscription you already have. No npm dependencies.",
+  "version": "1.2.0",
+  "description": "Self-hosted haircut try-on for your phone, on any AI provider: your own API keys, the subscriptions you already have, or both. No npm dependencies.",
   "license": "MIT",
   "type": "module",
   "engines": { "node": ">=24" },

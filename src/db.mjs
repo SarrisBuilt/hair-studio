@@ -43,6 +43,9 @@ CREATE TABLE spend_events (
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
 );
 CREATE INDEX spend_by_month ON spend_events(month);
+`, `
+-- What was picked in the app's own Settings (ai.mjs). A row here wins over .env.
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `];
 
 export function openDb(file) {
@@ -73,6 +76,9 @@ export function openDb(file) {
     setRender: (id, set) => update('renders', id, { ...set, updated_at: now() }),
     setJob: (id, set) => update('jobs', id, set),
     setSpend: (id, set) => update('spend_events', id, { ...set, updated_at: now() }),
+    getSetting: (key) => get('SELECT value FROM settings WHERE key = ?', key)?.value ?? null,
+    setSetting: (key, value) => { run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', key, String(value)); },
+    allSettings: () => Object.fromEntries(all('SELECT key, value FROM settings ORDER BY key').map((r) => [r.key, r.value])),
     openJobs: (target) => all("SELECT * FROM jobs WHERE target_id = ? AND status IN ('queued','running')", target),
     /** What a month has cost so far, by this app's own estimate. A call without a settled price counts at what was reserved for it. */
     monthSpend: (month) => get("SELECT COALESCE(SUM(COALESCE(actual_usd, est_usd)), 0) usd FROM spend_events WHERE month = ? AND status IN ('reserved','settled')", month).usd,

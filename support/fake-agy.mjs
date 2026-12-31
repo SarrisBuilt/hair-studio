@@ -7,7 +7,8 @@ import readline from 'node:readline';
 const home = process.env.HOME, conf = (() => { try { return JSON.parse(fs.readFileSync(path.join(home, 'fake.json'), 'utf8')); } catch { return {}; } })();
 if (process.argv.includes('--help')) {
   fs.appendFileSync(path.join(home, 'help.log'), `${JSON.stringify({ args: process.argv.slice(2), env: process.env })}\n`);
-  console.log(`Usage: agy acp [flags]\n  --agent   Agent for the session\n  ${conf.lacks === '--include-default-customizations' ? '--include-default-customizations-dir' : '--include-default-customizations'}   (default true)`); process.exit(0);
+  if (conf.helpNote) console.log(conf.helpNote); // the real one prints all of its help on stderr and nothing on stdout
+  console.error(`Usage: agy acp [flags]\n${conf.helpWarns ?? ''}\n  --agent   Agent for the session\n  ${conf.lacks === '--include-default-customizations' ? '--include-default-customizations-dir' : '--include-default-customizations'}   (default true)`); process.exit(0);
 }
 if (process.argv[2] === 'usage') {
   if (conf.usage) { fs.appendFileSync(path.join(home, 'usage.log'), '"in"\n'); console.log(conf.usage === 'broken' ? 'oops' : JSON.stringify(conf.usage)); process.exit(0); }
@@ -73,8 +74,10 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
   if (!e.method) { fs.appendFileSync(path.join(home, 'answers.log'), `${JSON.stringify(e.result.outcome)}\n`); asks.get(e.id)?.(['allow', 'yes-1'].includes(e.result.outcome.optionId)); return; }
   try {
     if (e.method === 'initialize') send({ id: e.id, result: { protocolVersion: 1 } });
-    else if (e.method === 'session/new') send({ id: e.id, result: { sessionId: SID, models: { availableModels: [{ modelId: 'gemini-4-neon-medium', name: 'Gemini Neon (Medium)' }, { modelId: 'gemini-helium-low', name: 'Gemini Helium (Low)' }, { modelId: 'claude-x', name: 'Other maker' }, { modelId: 'gemini-pro-orchestrator', name: 'Many hands' }] }, _meta: { antigravity: { tier: conf.tier === null ? undefined : { id: conf.tier ?? 'ws-gemini-teams-premium-tier' } } } } });
-    else if (e.method === 'session/set_model') send({ id: e.id, result: {} });
-    else if (e.method === 'session/prompt') { await prompt(e.params.prompt); send({ id: e.id, result: { stopReason: 'end_turn' } }); }
+    else if (e.method === 'session/new' && conf.failNew) throw new Error(conf.failNew);
+    else if (e.method === 'session/prompt' && conf.failPrompt) throw new Error(conf.failPrompt);
+    else if (e.method === 'session/new') send({ id: e.id, result: { sessionId: SID, models: { availableModels: conf.models ?? [{ modelId: 'gemini-4-neon-medium', name: 'Gemini Neon (Medium)' }, { modelId: 'gemini-helium-low', name: 'Gemini Helium (Low)' }, { modelId: 'claude-x', name: 'Other maker' }, { modelId: 'gemini-pro-orchestrator', name: 'Many hands' }] }, _meta: { antigravity: { tier: conf.tier === null ? undefined : { id: conf.tier ?? 'ws-gemini-teams-premium-tier' } } } } });
+    else if (e.method === 'session/set_model') { fs.appendFileSync(path.join(home, 'set.log'), `${JSON.stringify(e.params.modelId)}\n`); send({ id: e.id, result: {} }); }
+    else if (e.method === 'session/prompt') { await prompt(e.params.prompt); send({ id: e.id, result: { stopReason: conf.stop ?? 'end_turn' } }); }
   } catch (err) { send({ id: e.id, error: { code: -32000, message: err.message } }); }
 }).on('close', () => process.exit(0));

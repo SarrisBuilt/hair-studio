@@ -84,27 +84,28 @@ export function createApp({ db, files, queue, ai, auth, hosts, trustProxy = fals
   const stayingRender = (r) => { staying(r.id, r.photo_set_id); return r; };
   async function whileDeleting(id, fn) { deleting.add(id); try { return await fn(); } finally { deleting.delete(id); } }
   const activeJobs = () => db.get("SELECT count(*) n FROM jobs WHERE status IN ('queued','running')").n;
+  /** What a request says about its AI, with the route of the last job of these kinds for the same photos or cut (id). */
+  function wants(what, b, { kinds = [], id, quality } = {}) {
+    const before = id ? jsonOf(db.get(`SELECT input_json FROM jobs WHERE target_id = ? AND kind IN (${kinds.map(() => '?').join(',')}) ORDER BY created_at DESC, rowid DESC LIMIT 1`, id, ...kinds)?.input_json)?.route : undefined;
+    return { mode: b[`${what}_mode`], provider: b[`${what}_provider`], model: b[`${what}_model`], effort: b[`${what}_effort`], quality, before };
+  }
+  const textWants = (b, kind, id) => wants('text', b, { kinds: [kind], id }), imageWants = (b, quality, from) => wants('image', b, { kinds: ['render', 'tweak'], id: from, quality });
   /**
    * Where a new job goes: { route }, checked now and kept with the job. Without a source in the request it goes where the last job
-   * of these kinds went, or is turned away when that is gone. It never moves to whatever .env starts with by now: that could be a bill.
+   * of these kinds went, or is turned away when that is gone. It never moves to the source in use by now: that could be a bill.
+   * ai.prepare comes first in each of these requests: it may take a moment, and nothing may change between the checks and the saving.
    */
-  function routeFor(what, b, { kinds = [], id, quality } = {}) {
-    const mode = b[`${what}_mode`], model = b[`${what}_model`];
-    const before = mode === undefined && id ? jsonOf(db.get(`SELECT input_json FROM jobs WHERE target_id = ? AND kind IN (${kinds.map(() => '?').join(',')}) ORDER BY created_at DESC, rowid DESC LIMIT 1`, id, ...kinds)?.input_json)?.route : null;
-    return { route: ai.pick(what, before ? { mode: before.mode, model: model === undefined ? before.model : model, before } : { mode, model, quality }) };
-  }
-  const textRoute = (b, kind, id) => routeFor('text', b, { kinds: [kind], id });
-  /** from: the cut this one starts from. */
-  const imageRoute = (b, quality, from) => routeFor('image', b, { kinds: ['render', 'tweak'], id: from?.id, quality });
-  /** What a picture costs with the source .env starts with. null on a subscription, which has no price here. */
-  const imagePrices = () => { const { usd, standardModel, proModel } = ai.status.image; return usd && { standard: usd[standardModel], pro: usd[proModel] }; };
+  const textRoute = (...a) => ({ route: ai.pick('text', textWants(...a)) }), imageRoute = (b, quality, from) => ({ route: ai.pick('image', imageWants(b, quality, from)) });
+  const asksText = (b) => ['mode', 'provider', 'model', 'effort'].some((k) => b[`text_${k}`] !== undefined);
+  /** What a picture costs with the source in use. null on a subscription, which has no price here. */
+  function imagePrices({ current, sources }) { const s = sources.find((x) => x.provider === current?.provider); return s?.usd ? { standard: s.usd[s.standardModel], pro: s.usd[s.proModel] } : null; }
   const go = (status, body) => { queue.pump(); return { status, body }; };
 
   function readOptions(o = {}, photoSet, style) {
     if (o === null || typeof o !== 'object') throw new AppError(400, 'Those options could not be read.');
     const beardMode = o.beardMode ?? 'keep';
     if (!BEARDS.includes(beardMode)) throw new AppError(400, 'Pick one of the beard options.');
-    const quality = o.quality ?? 'standard';
+    const quality = o.quality ?? ai.status.image.current?.quality ?? 'standard';
     if (!QUALITIES.includes(quality)) throw new AppError(400, 'Pick Standard or Pro quality.');
     const styleGroup = groupOf(photoSet, style?.key);
     return {
@@ -127,11 +128,17 @@ export function createApp({ db, files, queue, ai, auth, hosts, trustProxy = fals
     }, true],
     ['POST', '/api/auth/logout', (req) => ({ status: 200, body: { ok: true }, cookie: auth.required ? auth.logout(req, isHttps(req, trustProxy)) : undefined }), true],
     ['GET', '/api/styles', () => ({ status: 200, body: { styles: STYLES.map(({ prompt, ...s }) => s), tweaks: { mens: Object.keys(CHIPS_MENS), womens: Object.keys(CHIPS_WOMENS) } } })],
-    ['GET', '/api/state', () => ({ status: 200, body: { active_jobs: activeJobs(), configured: ai.status.text.state === 'ready' && ai.status.image.state === 'ready', ai: ai.status, budget: ai.budget(), image_usd: imagePrices(),
-      photo_sets: db.all('SELECT * FROM photo_sets ORDER BY created_at DESC, rowid DESC').map(showSet), renders: db.all('SELECT * FROM renders ORDER BY created_at DESC, rowid DESC').map(showRender) } })],
+    ['GET', '/api/state', () => {
+      const { status } = ai;
+      return { status: 200, body: { active_jobs: activeJobs(), configured: status.text.state === 'ready' && status.image.state === 'ready', ai: status, budget: ai.budget(), image_usd: imagePrices(status.image),
+        photo_sets: db.all('SELECT * FROM photo_sets ORDER BY created_at DESC, rowid DESC').map(showSet), renders: db.all('SELECT * FROM renders ORDER BY created_at DESC, rowid DESC').map(showRender) } };
+    }],
+    ['GET', '/api/ai/settings', async () => ({ status: 200, body: await ai.settings() })],
+    ['POST', '/api/ai/connections/refresh', async () => ({ status: 200, body: await ai.settings({ fresh: true }) })],
+    ['POST', '/api/ai/settings', async (req) => ({ status: 200, body: await ai.save(await readJson(req, 16_384)) })],
 
     ['POST', '/api/photo-sets', async (req) => {
-      const b = await readJson(req); if (b.text_mode !== undefined || b.text_model !== undefined) textRoute(b); // a bad choice is turned away before anything is saved
+      const b = await readJson(req); if (asksText(b)) { await ai.prepare('text', textWants(b)); textRoute(b); } // a bad choice is turned away before anything is saved
       const label = text(b.label, 'a name', 40, { required: false }) || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), style_group = readGroup(b.style_group ?? 'auto');
       const front = decodeUpload(b.front, 'front photo'), side = b.side ? decodeUpload(b.side, 'side photo') : null, id = randomUUID();
       const row = db.addPhotoSet({ id, label, style_group, front_path: files.savePhoto('photos', `${id}-front`, front), side_path: side && files.savePhoto('photos', `${id}-side`, side) });
@@ -159,13 +166,15 @@ export function createApp({ db, files, queue, ai, auth, hosts, trustProxy = fals
       });
     }],
     ['POST', '/api/photo-sets/:id/analyze', async (req, id) => {
-      const b = await readJson(req), s = set(id); staying(id); const route = textRoute(b, 'analyze', id);
+      const b = await readJson(req); await ai.prepare('text', textWants(b, 'analyze', id));
+      const s = set(id); staying(id); const route = textRoute(b, 'analyze', id);
       if (!['queued', 'running'].includes(s.analysis_status)) db.tx(() => { db.setPhotoSet(id, { analysis_status: 'queued', analysis_error: null }); db.addJob('analyze', id, route); });
       return go(202, showSet(set(id)));
     }],
 
     ['POST', '/api/renders', async (req) => {
-      const b = await readJson(req), s = set(String(b.photo_set_id ?? '')), id = randomUUID(); let row;
+      const b = await readJson(req); await ai.prepare('image', imageWants(b));
+      const s = set(String(b.photo_set_id ?? '')), id = randomUUID(); let row;
       staying(s.id); const route = imageRoute(b, b.options?.quality);
       if (b.mode === 'preset') {
         const st = styleByKey(b.style_key); if (!st) throw new AppError(400, 'That style is not in the library.');
@@ -184,15 +193,17 @@ export function createApp({ db, files, queue, ai, auth, hosts, trustProxy = fals
       return go(202, showRender(render(id)));
     }],
     ['POST', '/api/renders/:id/tweak', async (req, pid) => {
-      const b = await readJson(req), p = stayingRender(render(pid)), tweak = text(b.instruction, 'the change', 400), id = randomUUID();
+      const b = await readJson(req); await ai.prepare('image', imageWants(b, undefined, pid));
+      const p = stayingRender(render(pid)), tweak = text(b.instruction, 'the change', 400), id = randomUUID();
       if (!p.front_out_path) throw new AppError(409, 'Wait until this cut is finished, then change it.');
-      const s = set(p.photo_set_id), was = JSON.parse(p.options_json), options = { ...was, tweak, styleGroup: groupOfRender(p), renderSide: !!s.side_path && was.renderSide }, route = imageRoute(b, was.quality, p);
+      const s = set(p.photo_set_id), was = JSON.parse(p.options_json), options = { ...was, tweak, styleGroup: groupOfRender(p), renderSide: !!s.side_path && was.renderSide }, route = imageRoute(b, was.quality, pid);
       db.tx(() => { db.addRender({ id, photo_set_id: s.id, parent_render_id: p.id, mode: 'tweak', style_key: p.style_key, style_name: p.style_name, prompt: p.prompt, options_json: JSON.stringify(options) }); db.addJob('tweak', id, route); });
       return go(202, showRender(render(id)));
     }],
     ['POST', '/api/renders/:id/retry', async (req, id) => {
-      const b = await readJson(req), r = stayingRender(render(id)), options = JSON.parse(r.options_json);
-      staying(r.parent_render_id); const route = imageRoute(b, options.quality, r);
+      const b = await readJson(req); await ai.prepare('image', imageWants(b, undefined, id));
+      const r = stayingRender(render(id)), options = JSON.parse(r.options_json);
+      staying(r.parent_render_id); const route = imageRoute(b, options.quality, id);
       const sideMissing = r.status === 'done' && !r.side_out_path && !!set(r.photo_set_id).side_path; // failed there, or the side photo came later
       if (r.status !== 'failed' && !sideMissing) throw new AppError(409, 'There is nothing to retry here.');
       db.tx(() => { db.setRender(id, { status: 'queued', error: null, ...(sideMissing ? { options_json: JSON.stringify({ ...options, renderSide: true }) } : {}) }); db.addJob(r.mode === 'tweak' ? 'tweak' : 'render', id, route); });
@@ -223,7 +234,8 @@ export function createApp({ db, files, queue, ai, auth, hosts, trustProxy = fals
       });
     }],
     ['POST', '/api/renders/:id/barber', async (req, id) => {
-      const b = await readJson(req), r = stayingRender(render(id)), route = textRoute(b, 'barber', id);
+      const b = await readJson(req); await ai.prepare('text', textWants(b, 'barber', id));
+      const r = stayingRender(render(id)), route = textRoute(b, 'barber', id);
       if (!r.front_out_path) throw new AppError(409, 'Wait until this cut is finished.');
       if (!['queued', 'running'].includes(r.barber_status)) db.tx(() => { db.setRender(id, { barber_status: 'queued' }); db.addJob('barber', id, route); });
       return go(202, showRender(render(id)));

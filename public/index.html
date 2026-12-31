@@ -16,6 +16,7 @@
   <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="2.6"/><circle cx="18" cy="18" r="2.6"/><path d="M7.6 16L17 4M16.4 16L7 4"/></svg>
   <h1>Hair Studio</h1>
   <button type="button" class="theme-btn" id="themeBtn" data-act="theme" aria-label="Switch to light theme" title="Switch to light theme"></button>
+  <button type="button" class="theme-btn" id="settingsBtn" data-act="settings" aria-label="Settings" title="Settings" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg></button>
   <button class="badge" id="badge" data-act="tab" data-tab="gallery" hidden></button>
   <label class="switcher" id="switcher" hidden><span class="sr">Photo set</span><select id="setSelect"></select></label>
   <div class="meter" id="meter" hidden></div>
@@ -25,14 +26,16 @@
   <div class="note setup" id="setup" role="status" hidden><b>Almost ready</b><p id="setupWhy"></p>
     <ul>
       <li><b>With an API key:</b> get one from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> (picture models need billing enabled on its project) and add it to <code>.env</code> as <code>GEMINI_API_KEY</code>. The analysis and the notes can run on another provider: see <code>TEXT_PROVIDER</code>.</li>
-      <li><b>With a subscription you already have:</b> sign in to its command-line tool on the server, then set <code>IMAGE_PROVIDER=agy</code> for the pictures and <code>TEXT_PROVIDER=agy</code>, <code>claude</code> or <code>codex</code> for the analysis and the notes.</li>
+      <li><b>With a subscription you already have:</b> sign in to its command-line tool on the server, then turn it on in Settings: <code>agy</code> for the pictures, and <code>agy</code>, <code>claude</code> or <code>codex</code> for the analysis and the notes.</li>
     </ul>
-    <p>Restart Hair Studio after a change, or in Docker run <code>docker compose up -d --force-recreate</code>.</p></div>
+    <button type="button" class="btn small" data-act="settings">Open Settings</button>
+    <p class="hint">Restart Hair Studio after a change to <code>.env</code>, or in Docker run <code>docker compose up -d --force-recreate</code>.</p></div>
   <section id="tab-photos" class="tab">
     <div id="current"></div>
     <div class="panel" id="textAi" hidden>
-      <div class="seg" role="radiogroup" aria-label="Analysis and stylist source" id="textSource" hidden></div>
-      <label class="field"><span>Analysis &amp; Stylist model</span><select id="textModel" aria-describedby="textHint"></select></label>
+      <label class="field" id="textProviderRow" hidden><span>Analysis &amp; Stylist provider</span><select id="textProvider" data-kind="text" data-choose="provider" aria-describedby="textHint"></select></label>
+      <div class="pair-fields"><label class="field"><span>Analysis &amp; Stylist model</span><select id="textModel" data-kind="text" data-choose="model" aria-describedby="textHint"></select></label>
+        <label class="field" id="textEffortRow" hidden><span>Effort</span><select id="textEffort" data-kind="text" data-choose="effort"></select></label></div>
       <p class="hint" id="textHint"></p>
     </div>
     <form class="panel" id="newSet">
@@ -63,9 +66,9 @@
         <button type="button" role="radio" data-act="beard" data-beard="full" aria-checked="false">Full beard</button>
         <button type="button" role="radio" data-act="beard" data-beard="clean" aria-checked="false">Clean shaven</button>
       </div>
-      <div class="seg" role="radiogroup" aria-label="Image source" id="imageSource" hidden></div>
+      <label class="field" id="imageProviderRow" hidden><span>Image source</span><select id="imageProvider" data-kind="image" data-choose="provider" aria-describedby="imageHint"></select></label>
       <div class="seg" role="radiogroup" aria-label="Image quality" id="quality"></div>
-      <label class="field" id="imageModelRow" hidden><span>Image model</span><select id="imageModel" aria-describedby="imageHint"></select></label>
+      <label class="field" id="imageModelRow" hidden><span>Image model</span><select id="imageModel" data-kind="image" data-choose="model" aria-describedby="imageHint"></select></label>
       <p class="hint" id="imageHint"></p>
     </div>
     <div class="pills" id="cats" role="group" aria-label="Category"></div>
@@ -102,6 +105,35 @@
 <div class="sheet" id="detail" role="dialog" aria-modal="true" aria-label="Cut" hidden></div>
 <div class="sheet card" id="barber" role="dialog" aria-modal="true" aria-label="Notes for the salon or barber" hidden></div>
 <dialog id="ask"></dialog>
+<dialog class="settings" id="settings" aria-labelledby="settingsTitle">
+  <div class="bar"><h2 id="settingsTitle">Settings</h2><button type="button" class="icon" data-act="settings-close" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <p class="hint" id="settingsNote" role="status"></p>
+  <section aria-labelledby="subsText">
+    <div class="head"><h3 id="subsText">Connected subscriptions: text and analysis</h3><button type="button" class="btn small" id="recheck" data-act="recheck">Refresh</button></div>
+    <p class="hint">Command-line tools signed in on the server. Each one is off until you turn it on.</p>
+    <label class="toggle"><span><b>Antigravity CLI</b><small id="why-text-agy">Not checked yet</small></span><input type="checkbox" id="sub-text-agy" data-sub="text" data-provider="agy" role="switch" disabled></label>
+    <label class="toggle"><span><b>Claude CLI</b><small id="why-text-claude">Not checked yet</small></span><input type="checkbox" id="sub-text-claude" data-sub="text" data-provider="claude" role="switch" disabled></label>
+    <label class="toggle"><span><b>Codex CLI</b><small id="why-text-codex">Not checked yet</small></span><input type="checkbox" id="sub-text-codex" data-sub="text" data-provider="codex" role="switch" disabled></label>
+  </section>
+  <section aria-labelledby="subsImage">
+    <h3 id="subsImage">Connected subscription: Nano Banana images</h3>
+    <label class="toggle"><span><b>Antigravity CLI</b><small id="why-image-agy">Not checked yet</small></span><input type="checkbox" id="sub-image-agy" data-sub="image" data-provider="agy" role="switch" disabled></label>
+    <p class="status-row"><b>Gemini API key</b><small id="keyStatus"></small></p>
+  </section>
+  <section aria-labelledby="defaultText">
+    <h3 id="defaultText">Default for analysis and notes</h3>
+    <label class="field"><span>Provider</span><select id="s-textProvider" data-kind="text" data-choose="provider" aria-describedby="s-textHint"></select></label>
+    <div class="pair-fields"><label class="field"><span>Model</span><select id="s-textModel" data-kind="text" data-choose="model"></select></label>
+      <label class="field" id="s-textEffortRow" hidden><span>Effort</span><select id="s-textEffort" data-kind="text" data-choose="effort"></select></label></div>
+    <p class="hint" id="s-textHint"></p>
+  </section>
+  <section aria-labelledby="defaultImage">
+    <h3 id="defaultImage">Default for images</h3>
+    <label class="field"><span>Source</span><select id="s-imageProvider" data-kind="image" data-choose="provider" aria-describedby="s-imageHint"></select></label>
+    <label class="field"><span>Model</span><select id="s-imageModel" data-kind="image" data-choose="model"></select></label>
+    <p class="hint" id="s-imageHint"></p>
+  </section>
+</dialog>
 <div class="sheet login" id="login" role="dialog" aria-modal="true" aria-labelledby="loginTitle" hidden>
   <form class="panel" id="loginForm">
     <h2 id="loginTitle">Sign in to Hair Studio</h2>

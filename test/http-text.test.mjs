@@ -38,6 +38,21 @@ test('gemini: the same request as ever', async (t) => {
   const { ask, sent } = client(t, 'gemini', () => Response.json({ candidates: [{ content: { parts: [{ text: '{"a":1}' }] } }] })); assert.equal(await ask(), '{"a":1}'); assert.match(sent[0].url, /models\/gemini-3\.5-flash-lite:generateContent$/);
   assert.deepEqual(sent[0].body.contents[0].parts, [...PHOTOS.map((inlineData) => ({ inlineData })), { text: 'what is this' }]); assert.ok(carries(sent[0], KEYS.GEMINI_API_KEY));
 });
+test('effort: every level goes out in the provider\'s own words, "default" is not sent at all, and a heavy one gets more room', async (t) => {
+  const google = () => Response.json({ candidates: [{ content: { parts: [{ text: '{"a":1}' }] } }] }), usual = ['low', 'medium', 'high', 'xhigh'];
+  for (const [provider, answer, model, levels, sent, room, settings] of [
+    ['openai', chat, 'gpt-6-luna', usual, (b) => b.reasoning_effort, (b) => b.max_completion_tokens, {}], ['openai', chat, 'gpt-6.2-sol', usual, (b) => b.reasoning_effort, (b) => b.max_completion_tokens, {}], ['local', chat, 'llava', usual, (b) => b.reasoning_effort, (b) => b.max_tokens, own],
+    ['anthropic', claude, 'claude-sonnet-4-6', ['low', 'medium', 'high', 'max'], (b) => b.output_config.effort, (b) => b.max_tokens, {}], ...['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6'].map((m) => ['anthropic', claude, m, [...usual, 'max'], (b) => b.output_config.effort, (b) => b.max_tokens, {}]),
+    ...[['gemini-3.5-flash-lite', ['minimal', 'low', 'medium', 'high']], ['gemini-3.8-flash', ['low', 'medium', 'high']]].map(([m, own]) => ['gemini', google, m, own, (b) => b.generationConfig.thinkingConfig?.thinkingLevel, (b) => b.generationConfig.maxOutputTokens, {}]),
+  ]) {
+    const c = client(t, provider, () => answer(), { settings }), ask = async (o) => { await c.ask({ model, ...o }); return c.sent.at(-1).body; };
+    for (const effort of levels) assert.equal(sent(await ask({ effort })), provider === 'gemini' ? effort.toUpperCase() : effort, `${model} ${effort}`); // Google's names are in capitals
+    for (const effort of ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'].filter((x) => !levels.includes(x))) assert.throws(() => c.ai.pick('text', { model, effort }), { status: 400 }, `${model} ${effort}`); for (const o of [{ effort: 'default' }, {}]) { const b = await ask(o); assert.equal(sent(b), undefined, model); assert.doesNotMatch(JSON.stringify(b), /effort|thinking|"default"/); }
+    assert.equal(room(await ask({ effort: 'high' })), 4 * room(await ask({ effort: 'low' }))); for (const effort of ['ultra', 'none', '', 5, null]) assert.throws(() => c.ai.pick('text', { model, effort }), { status: 400 }, String(effort));
+  }
+  for (const [provider, answer] of [['openai', chat], ['anthropic', claude], ['gemini', google]]) { const m = client(t, provider, () => answer(), { settings: { TEXT_MODEL: 'my-model' } }); await m.ask(); await m.ask({ effort: 'default' }); for (const s of m.sent) assert.doesNotMatch(JSON.stringify(s.body), /effort|thinking/, provider); assert.throws(() => m.ai.pick('text', { effort: 'low' }), { status: 400 }); }
+  const c = client(t, 'anthropic', () => claude()); await c.ask({ model: 'claude-haiku-4-5' }); assert.deepEqual(Object.keys(c.sent[0].body.output_config), ['format']); assert.throws(() => c.ai.pick('text', { model: 'claude-haiku-4-5', effort: 'low' }), { status: 400 });
+});
 test('a server of your own: its address, its key or none, and what it costs', async (t) => {
   let c = client(t, 'local', () => chat(), { settings: { ...own, AI_API_KEY: '', AI_COST_PER_CALL_USD: '0' }, monthlyBudgetUsd: 0.0001 }); await c.ask(); assert.deepEqual([c.sent[0].url, c.sent[0].headers.authorization, c.sent[0].body.max_tokens, c.rows()[0].actual_usd], ['http://127.0.0.1:11434/v1/chat/completions', undefined, 8192, 0]); assert.ok(carries(c.sent[0], '')); assert.equal(c.sent[0].body.messages[0].content[1].image_url.url, 'data:image/jpeg;base64,QUFB');
   c = client(t, 'compatible', () => chat(), { settings: own }); await c.ask(); assert.equal(c.sent[0].headers.authorization, 'Bearer key-own-4'); assert.ok(c.rows()[0].actual_usd > 0.01); // nobody said it is free

@@ -132,7 +132,9 @@ h2{font-size:18px;line-height:1.25;font-weight:700;letter-spacing:-.01em}
 .field input,.field textarea,.field select,.row input{width:100%;min-height:48px;padding:12px;border-radius:12px;border:1px solid var(--field-line);background:var(--bg)}
 textarea{resize:vertical;display:block}
 .field select{text-overflow:ellipsis}
-#textAi .field,#imageModelRow{margin:12px 0 0}#textAi .seg{margin-top:0}
+.field select:disabled{opacity:.6}
+.pair-fields{display:flex;flex-wrap:wrap;gap:0 12px}.pair-fields .field{flex:3 1 180px;min-width:0}.pair-fields .field+.field{flex:1 1 110px}
+#textAi .field,#imageModelRow,#imageProviderRow{margin:12px 0 0}#textAi>.field:first-child,#textProviderRow[hidden]+.pair-fields .field:first-child{margin-top:0}
 ::placeholder{color:var(--mute-2);opacity:1}
 #customForm h2{margin-bottom:10px}
 
@@ -246,6 +248,12 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.93em;color:var
 dialog{width:min(400px,calc(100vw - 32px));padding:20px;border:1px solid var(--line);border-radius:20px;background:var(--panel);color:var(--ink);box-shadow:var(--shadow-md)}
 dialog::backdrop{background:rgba(0,0,0,.65)}
 dialog p{color:var(--mute);margin-top:8px;font-size:15px}
+.settings{width:min(560px,calc(100vw - 20px));max-height:calc(100dvh - 32px);padding:0 18px 18px;overscroll-behavior:contain}
+.settings .bar{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;margin:0 -18px;padding:6px 6px 6px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
+.settings section{margin-top:20px}.settings h3{font-size:16px;line-height:1.3}.settings .head{margin-bottom:0}.settings .head .btn{flex:none}
+.settings .toggle{padding:8px 0}.settings .toggle small{display:block;line-height:1.35}.settings #settingsNote{min-height:21px}.settings .field{margin:12px 0 0}
+.status-row{display:grid;gap:1px;padding:10px 0}dialog .status-row b{color:var(--ink);font-weight:600}.status-row small{font-size:13px}
+.toggle:has(input:disabled){cursor:not-allowed}.toggle input:disabled{opacity:.45}
 dialog .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
 .toasts{position:fixed;z-index:20;left:12px;right:12px;top:calc(62px + env(safe-area-inset-top,0px));display:grid;gap:8px;justify-items:center;pointer-events:none}
 .toast{max-width:480px;padding:12px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:600;box-shadow:var(--shadow-md);animation:up .18s ease-out}
@@ -255,8 +263,8 @@ dialog .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
 @keyframes sweep{from{background-position:140% 0}to{background-position:-80% 0}}
 @keyframes up{from{opacity:0;transform:translateY(12px)}}
 @media (min-width:560px){.grid,.shots{grid-template-columns:repeat(3,1fr)}}
-/* Keeps the theme button, the running badge and the photo set menu on one line on a phone. */
-@media (max-width:430px){.top{gap:8px;padding-inline:12px}.switcher select{max-width:84px}}
+/* Keeps the two buttons, the running badge and the photo set menu on one line on a phone. */
+@media (max-width:430px){.top{gap:6px;padding-inline:12px}.mark{display:none}.theme-btn{width:36px}.switcher select{max-width:84px}}
 /* No see-through surfaces for people who turned them off. The white card keeps its own bar. */
 @media (prefers-reduced-transparency:reduce){
   .top,.tabs,.sheet .bar{-webkit-backdrop-filter:none;backdrop-filter:none}

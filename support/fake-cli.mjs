@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const FLAGS = {
-  claude: ['--print', '--tools <tools...>', '--allowedTools <tools...>', '--setting-sources <sources>', '--safe-mode', '--strict-mcp-config', '--mcp-config <configs...>', '--permission-mode <mode>', '--json-schema <schema>'],
-  codex: ['--ephemeral', '--ignore-user-config', '--ignore-rules', '--disable <FEATURE>', '--sandbox <SANDBOX_MODE>', '--output-schema <FILE>'],
+  claude: ['--print', '--tools <tools...>', '--allowedTools <tools...>', '--setting-sources <sources>', '--safe-mode', '--strict-mcp-config', '--mcp-config <configs...>', '--permission-mode <mode>', '--permission-prompts <target>', '--json-schema <schema>', '--no-session-persistence', '--disable-slash-commands', '--effort <level>'],
+  codex: ['--ephemeral', '--ignore-user-config', '--ignore-rules', '--disable <FEATURE>', '-s, --sandbox <SANDBOX_MODE>', '--output-schema <FILE>', '--skip-git-repo-check', '--json'],
 };
 const name = path.basename(process.argv[1]), args = process.argv.slice(2), home = process.env.HOME, conf = JSON.parse(fs.readFileSync(path.join(home, 'fake.json'), 'utf8'));
 const read = (dir) => Object.fromEntries(fs.readdirSync(dir, { withFileTypes: true }).filter((f) => f.isFile()).map((f) => [f.name, fs.readFileSync(path.join(dir, f.name), 'latin1')]));
@@ -13,7 +13,10 @@ const { CODEX_HOME } = process.env, codexHome = CODEX_HOME && { files: read(CODE
 fs.appendFileSync(path.join(home, args.includes('--help') ? 'help.log' : 'cli.log'), `${JSON.stringify({ name, args, env: process.env, cwd: process.cwd(), files: read('.'), codexHome, stdin })}\n`);
 const say = (o) => process.stdout.write(`${typeof o === 'string' ? o : JSON.stringify(o)}\n`);
 
-if (args.includes('--help')) { FLAGS[name].filter((f) => f.split(' ')[0] !== conf.lacks).forEach((f) => say(`  ${f}   what it does`)); process.exitCode = conf.helpExit ?? 0; }
+if (args.includes('--help')) {
+  const there = FLAGS[name].filter((f) => !f.split(/,? /).includes(conf.lacks)), print = conf.helpOnStderr ? (s) => process.stderr.write(`${s}\n`) : say;
+  there.forEach((f) => print(name === 'codex' ? `  ${f}\n          what it does` : `  ${f}   what it does`)); if (conf.helpNote) say(conf.helpNote); if (conf.helpWarns) process.stderr.write(`${conf.helpWarns}\n`); process.exitCode = conf.helpExit ?? 0; // laid out like the real ones
+}
 else if (name === 'claude' && args[0] === 'auth') say(conf.claudeAuth ?? { loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'pro' });
 else if (name === 'codex' && args[0] === 'login') {
   if (conf.swapAuth) fs.writeFileSync(path.join(home, 'codex', 'auth.json'), conf.swapAuth); // the original changes between the check and the question

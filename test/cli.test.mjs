@@ -8,7 +8,7 @@ import path from 'node:path';
 import { checkGate, findImage } from '../src/agy.mjs';
 import { childEnv, classify, cleanDeadJobDirs, forgetFlags } from '../src/cli-exec.mjs';
 import { ANALYSIS_SCHEMA, readAnalysis } from '../src/prompts.mjs';
-import { LEAKS, alive, build, codexAuth, jpeg, sandbox, until } from '../support/helpers.mjs';
+import { AGY_MODELS, LEAKS, OTHER_MODELS, alive, build, codexAuth, jpeg, jwt, sandbox, until } from '../support/helpers.mjs';
 
 const PHOTOS = [jpeg(900), jpeg(1000)].map((b) => ({ mimeType: 'image/jpeg', data: b.toString('base64') }));
 const failure = async (promise) => { try { await promise; } catch (e) { return e; } throw new Error('it should have failed'); };
@@ -16,7 +16,7 @@ const code = async (promise) => (await failure(promise)).code;
 /** One CLI as the only source, in a sandbox. */
 function client(t, provider, conf = {}, settings = {}, more = {}) {
   const sb = sandbox(t, conf), p = build(t, { sb, settings: { TEXT_PROVIDER: provider, IMAGE_PROVIDER: 'agy', ...settings }, ...more }); t.after(() => p.db.close());
-  const say = (prompt = 'look', o = {}) => p.ai.askJson({ route: p.ai.pick('text', { model: o.model }), prompt, images: PHOTOS, schema: ANALYSIS_SCHEMA, signal: o.signal });
+  const say = (prompt = 'look', o = {}) => p.ai.askJson({ route: p.ai.pick('text', { model: o.model, effort: o.effort }), prompt, images: PHOTOS, schema: ANALYSIS_SCHEMA, signal: o.signal });
   const draw = (prompt = 'a crop', o = {}) => p.ai.renderImage({ route: p.ai.pick('image', o), prompt, images: PHOTOS, aspectRatio: '3:4', signal: o.signal });
   return { ...p, sb, say, draw, jobs: () => { try { return readdirSync(path.join(p.dataDir, 'tmp')); } catch { return []; } }, free: () => assert.deepEqual([p.fake.calls.length, p.db.get('SELECT count(*) n FROM spend_events').n], [0, 0]) };
 }
@@ -27,11 +27,20 @@ test('the environment of a CLI is a list of what stays', () => {
   assert.deepEqual(childEnv(base), { HOME: 'h', PATH: 'p', USER: 'u', XDG_CONFIG_HOME: 'c', LANG: 'l' }); assert.equal(childEnv(base, { CODEX_HOME: 'own' }).CODEX_HOME, 'own');
 });
 test('a program without one of the switches that shut it in is not used, and one that has them all is asked only once', async (t) => {
-  for (const [provider, flags] of [['claude', ['--tools', '--setting-sources', '--safe-mode', '--strict-mcp-config', '--mcp-config', '--permission-mode', '--json-schema']], ['codex', ['--ephemeral', '--ignore-user-config', '--ignore-rules', '--disable', '--sandbox', '--output-schema']], ['agy', ['--include-default-customizations']]]) {
+  for (const [provider, flags] of [['claude', ['--tools', '--setting-sources', '--safe-mode', '--strict-mcp-config', '--mcp-config', '--permission-mode', '--permission-prompts', '--json-schema', '--no-session-persistence', '--disable-slash-commands', '--effort']], ['codex', ['--ephemeral', '--ignore-user-config', '--ignore-rules', '--disable', '--sandbox', '--output-schema', '--skip-git-repo-check', '--json']], ['agy', ['--include-default-customizations']]]) {
     const c = client(t, provider), runs = () => c.sb.cli().length + c.sb.starts().length + c.sb.lines('usage.log').length;
     for (const lacks of flags) { c.sb.setConf({ lacks }); const e = await failure(c.say()); assert.equal(e.code, 'flags', lacks); assert.match(e.message, /nothing was sent/); assert.ok(e.detail.endsWith(`missing ${lacks}`), e.detail); } assert.equal(runs(), 0); // not even its sign-in was asked for
     if (provider === 'agy') assert.equal(await code(c.draw()), 'flags'); else { c.sb.setConf({ helpExit: 1 }); assert.equal(await code(c.say()), 'flags'); }
     c.sb.setConf({}); const before = c.sb.helps().length; await c.say(); await c.say(); assert.equal(c.sb.helps().length, before + 1); noKeys(c.sb.helps().at(-1).env); forgetFlags(); await c.say(); assert.equal(c.sb.helps().length, before + 2); assert.deepEqual(c.jobs(), []); c.free();
+  }
+});
+test('a switch counts only where the help lists it, not where it is talked about, and only in the help itself', async (t) => {
+  for (const [provider, flag] of [['claude', '--safe-mode'], ['claude', '--permission-prompts'], ['codex', '--sandbox'], ['codex', '--json'], ['agy', '--include-default-customizations']]) {
+    const c = client(t, provider), refused = async (conf, what) => { c.sb.setConf({ lacks: flag, ...conf }); const e = await failure(c.say()); assert.equal(e.code, 'flags', `${provider}: ${what}`); assert.ok(e.detail.endsWith(`missing ${flag}`), e.detail); };
+    for (const says of [`WARNING: ${flag} is not supported; isolation is unavailable.`, `${flag} is not supported here`, `  ${flag} was removed`, `                      see also ${flag}`, `                      ${flag}   in the text of another one`, `  ${flag}-old   something else`, `  --no${flag.slice(1)}   the opposite`, `  --other, or ${flag} <x>`]) { await refused({ helpNote: says }, `stdout ${says}`); await refused({ helpWarns: says }, `stderr ${says}`); }
+    if (provider !== 'agy') { await refused({ helpWarns: `  ${flag}   listed, but on stderr` }, 'stderr only'); c.sb.setConf({ helpOnStderr: true }); assert.equal(await code(c.say()), 'flags'); }
+    else { c.sb.setConf({ helpNote: 'something else' }); assert.equal(await code(c.say()), 'flags'); } // what is on stdout is the help then, and the two are never put together
+    assert.deepEqual([c.sb.cli(), c.sb.starts()], [[], []]); for (const line of [`  ${flag}`, `  -x, ${flag} <value>`, `${flag}=<value>`, `  -x, --long, ${flag}, --alias   what it does`]) if (provider !== 'agy') { forgetFlags(); c.sb.setConf({ lacks: flag, helpNote: line }); await c.say(); } c.sb.setConf({}); forgetFlags(); await c.say(); // and nothing of a refusal was remembered
   }
 });
 
@@ -58,7 +67,7 @@ test('codex: signed in with ChatGPT is checked first, then the photos as files a
   const { sb, say, jobs, free } = client(t, 'codex'); assert.equal(readAnalysis(await say('look at this')).face_shape, 'Oval');
   const [who, run] = sb.cli(); assert.deepEqual(who.args, ['login', 'status']); const { args } = run;
   for (const f of ['--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules']) assert.ok(args.includes(f), f); assert.deepEqual(args.flatMap((a, i) => (a === '--disable' ? [args[i + 1]] : [])), ['shell_tool', 'unified_exec', 'apps', 'browser_use', 'computer_use', 'image_generation', 'multi_agent']);
-  assert.deepEqual(args.flatMap((a, i) => (a === '-c' ? [args[i + 1]] : [])), ['web_search="disabled"', 'mcp_servers={}', 'project_doc_max_bytes=0']); assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only'); assert.equal(args[args.indexOf('-m') + 1], 'gpt-6-astra');
+  assert.deepEqual(args.flatMap((a, i) => (a === '-c' ? [args[i + 1]] : [])), ['web_search="disabled"', 'mcp_servers={}', 'project_doc_max_bytes=0', 'model_reasoning_effort="medium"']); assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only'); assert.equal(args[args.indexOf('-m') + 1], 'gpt-6-astra');
   assert.deepEqual(args.flatMap((a, i) => (a === '-i' ? [path.basename(args[i + 1])] : [])), ['image-1.jpg', 'image-2.jpg']); assert.deepEqual(['image-1.jpg', 'image-2.jpg'].map((f) => Buffer.from(run.files[f], 'latin1').toString('base64')), PHOTOS.map((p) => p.data)); assert.deepEqual(JSON.parse(run.files['schema.json']), ANALYSIS_SCHEMA.schema);
   assert.match(run.stdin, /^Use no tools.*look at this$/s); for (const r of [who, run]) noKeys(r.env); assert.deepEqual(jobs(), []); free();
 });
@@ -78,12 +87,13 @@ test('codex: a sign-in file that is not a private ChatGPT one of our own is not 
   const { CODEX_HOME, ...env } = c.sb.env, d = client(t, 'codex'); delete d.sb.env.CODEX_HOME; assert.equal(await code(d.say()), 'auth'); mkdirSync(d.sb.at('.codex')); writeFileSync(d.sb.at('.codex/auth.json'), codexAuth(), { mode: 0o600 }); await d.say(); // the usual place, when none is named
 });
 test('codex: a sign-in that could end during the job, or does not say when it ends, is not used', async (t) => {
-  const c = client(t, 'codex'), put = (sb, text) => writeFileSync(sb.at('codex/auth.json'), text), token = (access_token) => codexAuth({ tokens: { access_token } }), claims = (text) => `x.${Buffer.from(text).toString('base64url')}.x`, soon = Math.floor(Date.now() / 1000) + 48 * 3600;
+  const c = client(t, 'codex'), put = (sb, text) => writeFileSync(sb.at('codex/auth.json'), text), token = (access_token) => codexAuth({ tokens: { access_token } }), claims = jwt, soon = Math.floor(Date.now() / 1000) + 48 * 3600, good = claims(`{"exp":${soon}}`), [h, p, s] = good.split('.');
   for (const [what, text] of [
-    ['no tokens', codexAuth({ tokens: undefined })], ['tokens null', codexAuth({ tokens: null })], ['no access token', codexAuth({ tokens: { refresh_token: 'r' } })], ...[null, '', 5, {}, 'x', 'x.y', `x..x`, `${claims(`{"exp":${soon}}`)}.x`, claims(`{"exp":${soon}}`).slice(0, -2), 'x.!!!.x', claims('not json'), claims(''), claims('null'), claims('[]'), claims('{}')].map((x) => [`token ${JSON.stringify(x)}`, token(x)]),
+    ['no tokens', codexAuth({ tokens: undefined })], ['tokens null', codexAuth({ tokens: null })], ['no access token', codexAuth({ tokens: { refresh_token: 'r' } })], ...[null, '', 5, {}, 'x', 'x.y', `${h}..${s}`, `.${p}.${s}`, `${h}.${p}`, `${h}.${p}.`, `${good}.${s}`, `${h}.${p}=.${s}`, `${h}.${p.slice(0, 5)}!${p.slice(5)}.${s}`, ` ${good}`, `${good}\n`, `${h}.${p}.x`, // the last one is no whole byte
+      ...['not json', '', 'null', '[]', '"RS256"', '1'].map((x) => claims(`{"exp":${soon}}`, x)), claims('not json'), claims(''), claims('null'), claims('[]'), claims('{}')].map((x) => [`token ${JSON.stringify(x)}`, token(x)]),
     ...[`"${soon}"`, 'true', 'null', '[]', '{}', 'NaN', 'Infinity', '1e999', '1e306', '-1', '0'].map((exp) => [`exp ${exp}`, token(claims(`{"exp":${exp}}`))]),
   ]) { put(c.sb, text); const e = await failure(c.say()); assert.equal(e.code, 'auth', what); assert.match(e.message, /nothing was sent/); }
-  assert.deepEqual([c.sb.cli(), c.sb.helps(), c.jobs()], [[], [], []]);
+  assert.deepEqual([c.sb.cli(), c.sb.helps(), c.jobs()], [[], [], []]); put(c.sb, token(good)); await c.say(); // the same one, whole
   // The question may take timeoutMs, the two checks before it 15 seconds each, and 5 minutes stay on the clock.
   for (const [timeoutMs, short, enough] of [[20_000, 340, 380], [600_000, 920, 960]]) { const d = client(t, 'codex', {}, {}, { timeoutMs }); put(d.sb, codexAuth({}, short / 3600)); assert.equal(await code(d.say()), 'auth', `${short} s left of ${timeoutMs}`); assert.deepEqual(d.sb.cli(), []); put(d.sb, codexAuth({}, enough / 3600)); await d.say(); d.free(); }
 });
@@ -92,8 +102,25 @@ test('codex: on an API key or signed out means nothing is sent; tools and unfini
   const item = (type, more = {}) => ({ type: 'item.started', item: { type, ...more } }), text = { type: 'item.completed', item: { type: 'agent_message', text: '{}' } }, c = client(t, 'codex');
   for (const [conf, want] of [[{ lines: [item('command_execution')], stay: true }, 'policy'], [{ lines: [item('mcp_tool_call')], stay: true }, 'policy'], [{ lines: [item('web_search')], stay: true }, 'policy'], [{ lines: [text] }, 'crashed'], [{ lines: [text, { type: 'turn.failed', error: { message: 'usage limit reached' } }] }, 'quota'], [{ lines: [text, { type: 'turn.completed' }], exit: 3 }, 'crashed']]) { c.sb.setConf(conf); assert.equal(await code(c.say()), want, JSON.stringify(conf)); }
 });
+test('effort: every level reaches claude and codex as it is, and a model without levels gets none', async (t) => {
+  const last = (sb) => sb.cli().at(-1).args, levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const c = client(t, 'claude', {}, { TEXT_MODELS: 'my-model' }), flag = () => { const a = last(c.sb), i = a.indexOf('--effort'); return i < 0 ? null : a[i + 1]; };
+  for (const model of ['sonnet', 'opus']) { for (const effort of levels) { await c.say('x', { model, effort }); assert.equal(flag(), effort); } await c.say('x', { model }); assert.equal(flag(), 'high'); }
+  for (const [model, effort] of [['sonnet', 'default'], ['opus', 'default'], ['haiku', ''], ['haiku', undefined], ['my-model', 'default'], ['my-model', undefined]]) { await c.say('x', { model, effort }); assert.equal(flag(), null, model); }
+  const d = client(t, 'codex', {}, { TEXT_MODELS: 'my-model' }), setting = () => last(d.sb).filter((a) => a.startsWith('model_reasoning_effort'));
+  for (const [model, own] of [['gpt-6-astra', [...levels, 'ultra']], ['gpt-5.6-luna', levels]]) { for (const effort of own) { await d.say('x', { model, effort }); assert.deepEqual(setting(), [`model_reasoning_effort="${effort}"`]); } await d.say('x', { model }); assert.deepEqual(setting(), ['model_reasoning_effort="medium"']); }
+  for (const [model, effort] of [['gpt-6-astra', 'default'], ['gpt-5.6-luna', 'default'], ['my-model', 'default'], ['my-model', undefined]]) { await d.say('x', { model, effort }); assert.deepEqual(setting(), [], model); }
+  // The same from .env, for the models that come with a level of their own.
+  for (const provider of ['claude', 'codex']) for (const k of ['TEXT_EFFORT', 'AI_EFFORT', `TEXT_${provider.toUpperCase()}_EFFORT`]) { const e = client(t, provider, {}, { [k]: 'default' }); await e.say(); assert.doesNotMatch(last(e.sb).join(' '), /--effort|model_reasoning_effort|(?:^| )default(?: |$)/, `${provider} ${k}`); }
+  for (const [x, o] of [[c, { model: 'my-model', effort: 'high' }], [d, { model: 'my-model', effort: 'low' }], [c, { model: 'opus', effort: 'ultra' }], [c, { model: 'haiku', effort: 'low' }], [d, { model: 'gpt-5.6-luna', effort: 'ultra' }], [d, { model: 'gpt-6-astra', effort: 'low" -c x="' }]]) assert.throws(() => x.ai.pick('text', o), { status: 400 }, JSON.stringify(o));
+});
 
 // ---- agy, text ----
+test('agy: a level is part of the model, and exactly the one that was picked is set', async (t) => {
+  const c = client(t, 'agy', { models: [...OTHER_MODELS, ...AGY_MODELS] }); await c.ai.settings(); assert.deepEqual((await c.ai.settings()).ai.text.sources[0].models.map((m) => m.id).sort(), AGY_MODELS.map((m) => m.name).sort());
+  for (const { name, modelId } of [AGY_MODELS[3], AGY_MODELS[14]]) { await c.say('x', { model: name }); assert.equal(c.sb.lines('set.log').at(-1), modelId); await c.draw('x', { model: name }); assert.equal(c.sb.lines('set.log').at(-1), modelId); }
+  for (const { name } of OTHER_MODELS) assert.throws(() => c.ai.pick('text', { model: name }), { status: 400 });
+});
 test('agy, a question: photos inline, no keys, the right command line, no files and no tools', async (t) => {
   const { sb, say, jobs, free } = client(t, 'agy'); assert.equal(readAnalysis(await say()).face_shape, 'Oval');
   const [s] = sb.starts(); assert.deepEqual(s.args, ['acp', '--include-default-customizations=false']); assert.match(s.cwd, /tmp\/run-\d+-[\w-]+$/); noKeys(s.env); assert.deepEqual([sb.prompts()[0].images, sb.prompts()[0].files], [PHOTOS.map((p) => p.data), {}]);
@@ -134,7 +161,7 @@ test('agy, a picture: a yes that was not offered is not made up', async (t) => {
 test('agy, a picture: two drawings and no more, and a tool off the list ends it at once', async (t) => {
   const c = client(t, 'agy'); await c.draw('FAKE-LOOP'); assert.deepEqual(c.sb.json('more.json'), [true, false, false, false]); const began = Date.now();
   assert.equal(await code(c.draw('FAKE-START')), 'policy'); assert.ok(Date.now() - began < 1500); assert.equal(alive(c.sb.json('hang.json')[0]), false); await new Promise((r) => { setTimeout(r, 1100); }); assert.equal(existsSync(c.sb.at('damage')), false); // it ignores SIGTERM, so this was the hard kill
-  assert.equal(await code(c.draw('FAKE-ROGUE')), 'policy'); assert.equal(await code(c.draw('FAKE-QUOTA')), 'quota'); assert.equal(await code(c.draw('FAKE-FLOOD')), 'too_large'); const e = await failure(c.draw('FAKE-CRASH')); assert.equal(e.code, 'crashed'); assert.ok(!/secret/.test(e.message) && /secret/.test(e.detail)); c.free();
+  assert.equal(await code(c.draw('FAKE-ROGUE')), 'policy'); assert.equal(await code(c.draw('FAKE-QUOTA')), 'quota'); assert.equal(await code(c.draw('FAKE-FLOOD')), 'too_large'); const e = await failure(c.draw('FAKE-CRASH')); assert.equal(e.code, 'crashed'); assert.doesNotMatch(e.message, /secret/); assert.equal(e.detail, 'exit 3'); c.free();
 });
 test('agy: a timeout or a stop ends the whole process group, and nothing stays behind', async (t) => {
   let c = client(t, 'agy', {}, {}, { timeoutMs: 1500 }); assert.equal(await code(c.draw('FAKE-HANG')), 'timeout'); for (const pid of c.sb.json('hang.json')) assert.equal(alive(pid), false); assert.deepEqual(c.jobs(), []);

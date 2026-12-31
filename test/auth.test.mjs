@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { clientIp, isHttps, refuse } from '../src/app.mjs';
 import { createAuth } from '../src/auth.mjs';
 import { allowedHosts, readConfig } from '../src/config.mjs';
-import { FRONT, serve, tempDir, until } from '../support/helpers.mjs';
+import { FRONT, sandbox, serve, tempDir, until } from '../support/helpers.mjs';
 
 const PASSWORD = 'correct horse', LAN = '192.168.1.50';
 const refused = (env, words) => assert.throws(() => readConfig(env), (e) => { assert.match(e.message, words); return true; }, JSON.stringify(env));
@@ -88,13 +88,18 @@ test('signed out: the page loads, nothing else does; signing in and out over HTT
   const a = await serve(t, { password: PASSWORD }), get = (u) => a.call('GET', u);
   assert.deepEqual((await get('/api/auth/status')).body, { auth_required: true, authenticated: false });
   for (const u of ['/', '/app.js', '/styles.css', '/healthz']) assert.equal((await get(u)).status, 200, u);
-  for (const [m, u] of [['GET', '/api/state'], ['GET', '/api/styles'], ['GET', '/media/photo/x/front'], ['POST', '/api/photo-sets'], ['POST', '/api/renders'], ['DELETE', '/api/photo-sets/x'], ['PATCH', '/api/renders/x']]) { const r = await a.call(m, u, m === 'POST' ? { front: FRONT } : null); assert.deepEqual([r.status, r.body.code], [401, 'auth'], u); }
+  for (const [m, u] of [['GET', '/api/state'], ['GET', '/api/styles'], ['GET', '/media/photo/x/front'], ['POST', '/api/photo-sets'], ['POST', '/api/renders'], ['DELETE', '/api/photo-sets/x'], ['PATCH', '/api/renders/x'], ['GET', '/api/ai/settings'], ['POST', '/api/ai/settings'], ['POST', '/api/ai/connections/refresh']]) { const r = await a.call(m, u, m === 'POST' ? { front: FRONT } : null); assert.deepEqual([r.status, r.body.code], [401, 'auth'], u); }
   const no = await a.call('POST', '/api/auth/login', { password: 'nope' }); assert.deepEqual([no.status, no.headers.get('set-cookie')], [401, null]);
   assert.equal((await a.call('POST', '/api/auth/login', { password: PASSWORD }, { Origin: 'http://evil.com' })).status, 403); assert.equal((await a.call('POST', '/api/auth/login', { password: 'x'.repeat(5000) })).status, 413);
   assert.equal((await a.call('POST', '/api/auth/login', { password: PASSWORD })).status, 200); assert.equal((await get('/api/state')).status, 200); assert.equal((await get('/api/auth/status')).body.authenticated, true);
   const s = await a.addSet(); assert.equal((await get(s.front)).status, 200); const old = a.jar.cookie;
   await a.call('POST', '/api/auth/logout'); a.jar.cookie = old; assert.equal((await get('/api/state')).status, 401); assert.equal((await get(s.front)).status, 401);
   for (let i = 0; i < 9; i++) await a.call('POST', '/api/auth/login', { password: 'nope' }); assert.equal((await a.call('POST', '/api/auth/login', { password: PASSWORD })).status, 429);
+});
+test('signed out: the settings neither look at a sign-in nor change; signed in they do, from our own page only', async (t) => {
+  const sb = sandbox(t), a = await serve(t, { sb, password: PASSWORD }), ask = (headers) => [a.call('GET', '/api/ai/settings', null, headers), a.call('POST', '/api/ai/connections/refresh', null, headers), a.call('POST', '/api/ai/settings', { text_subscriptions: { claude: true } }, headers)];
+  assert.deepEqual((await Promise.all(ask())).map((r) => r.status), [401, 401, 401]); assert.deepEqual([sb.cli(), sb.starts(), a.db.allSettings()], [[], [], {}]); await a.call('POST', '/api/auth/login', { password: PASSWORD });
+  assert.deepEqual((await Promise.all(ask({ Origin: 'http://evil.com' }).slice(1))).map((r) => r.status), [403, 403]); assert.deepEqual([sb.cli(), a.db.allSettings()], [[], {}]); assert.deepEqual((await Promise.all(ask())).map((r) => r.status), [200, 200, 200]); assert.equal(a.db.getSetting('ai_text_sub_enabled:claude'), '1');
 });
 test('without a password the app opens straight away', async (t) => { const a = await serve(t); assert.deepEqual((await a.call('GET', '/api/auth/status')).body, { auth_required: false, authenticated: true }); assert.equal((await a.call('GET', '/api/state')).status, 200); assert.equal((await a.call('POST', '/api/auth/login', { password: 'x' })).headers.get('set-cookie'), null); });
 

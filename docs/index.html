@@ -220,7 +220,7 @@
               <tr role="row"><th role="rowheader" scope="row">Face analysis or barber card</th><td role="cell" class="unit">gemini-3.5-flash-lite</td><td role="cell" class="cost">&lt; $0.01</td></tr>
             </tbody>
           </table>
-          <p class="footnote">The analysis and the barber card also run on OpenAI, Anthropic, any OpenAI-compatible server, or the Antigravity, Claude and Codex CLIs. Pictures need Google's Nano Banana models.</p>
+          <p class="footnote">The analysis and the barber card also run on OpenAI, Anthropic, any OpenAI-compatible server, or the Antigravity, Claude and Codex CLIs. Set up several and pick the provider, model and effort in the app. Pictures need Google's Nano Banana models.</p>
           <p class="footnote">A cut with a side view is two pictures. Tweaks render new pictures in the same quality tier.</p>
         </div>
         <aside class="cap" aria-labelledby="cap-title">
@@ -255,7 +255,7 @@
 cd hair-studio
 cp .env.example .env</code></pre>
           </div>
-          <p class="panel-label">2. In <code>.env</code>, fill in <code>GEMINI_API_KEY</code>, or set <code>IMAGE_PROVIDER=agy</code> to use your plan. Then start the server:</p>
+          <p class="panel-label">2. Fill in <code>GEMINI_API_KEY</code> in <code>.env</code>, or leave it blank and turn on your signed-in subscription in the app's Settings. Start the server:</p>
           <div class="code">
             <div class="code-bar"><span>Run</span><button type="button" class="copy"><span class="copy-text">Copy</span><span class="vh"> start command</span></button></div>
 <pre tabindex="0"><code>npm start</code></pre>
