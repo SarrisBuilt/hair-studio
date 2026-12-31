@@ -28,6 +28,14 @@ test('phone: the quality choice shows prices, is sent, and is remembered', async
   p.run("actions.quality({ quality: 'pro' })"); assert.match(p.find('#quality').innerHTML, /aria-checked="true">Pro/); assert.equal(p.store.get('quality'), 'pro'); await p.run("actions.style({ key: 'ivy-league' })"); await a.settle(); assert.equal(p.run('state.renders[0].options.quality'), 'pro');
   assert.equal(phone({ fetch: a.send, saved: { quality: 'pro' } }).run('ui.quality'), 'pro'); assert.equal(phone({ fetch: a.send, saved: { quality: 'odd' } }).run('ui.quality'), 'standard');
 });
+test('phone: dark unless light was chosen, and the choice is remembered', async (t) => {
+  const a = await serve(t), open = async (saved) => { const p = phone({ fetch: a.send, saved }); await idle(p); return p; }, tap = (p) => p.fire('click', { closest: () => ({ dataset: { act: 'theme' } }) });
+  const look = (p) => { const b = p.find('#themeBtn'), icon = ['SUN', 'MOON'].find((n) => p.run(n) === b.innerHTML); return [p.run('document.documentElement.dataset.theme'), p.find('meta[name="color-scheme"]').content, p.find('meta[name="theme-color"]').content, b.attrs['aria-label'], b.title, icon]; };
+  const DARK = ['dark', 'dark', '#0a0a0d', 'Switch to light theme', 'Switch to light theme', 'SUN'], LIGHT = ['light', 'light', '#fbfbfd', 'Switch to dark theme', 'Switch to dark theme', 'MOON'];
+  for (const saved of [{}, { theme: '' }, { theme: 'odd' }, { theme: 'dark' }]) assert.deepEqual(look(await open(saved)), DARK, JSON.stringify(saved));
+  const p = await open({}); await tap(p); assert.deepEqual(look(p), LIGHT); assert.equal(p.store.get('theme'), 'light');
+  const again = await open(Object.fromEntries(p.store)); assert.deepEqual(look(again), LIGHT); await tap(again); assert.deepEqual(look(again), DARK); assert.equal(again.store.get('theme'), 'dark');
+});
 test('phone: what was spent is shown as an estimate, with and without a limit', async (t) => {
   for (const [monthlyBudgetUsd, want] of [[10, 'This month: $0.07 / $10.00 est.'], [0, 'This month: $0.07 est.']]) { const a = await serve(t, { monthlyBudgetUsd }), s = await a.addSet(); await a.addCut(s); await a.settle(); const p = phone({ fetch: a.send }); await idle(p); assert.ok(p.find('#meter').innerHTML.includes(want), p.find('#meter').innerHTML); assert.doesNotMatch(p.find('#meter').innerHTML, /Sign out/); }
 });

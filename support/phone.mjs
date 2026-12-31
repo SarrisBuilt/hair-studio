@@ -13,7 +13,7 @@ export function phone({ fetch, saved = {} }) {
   };
   const find = (s) => { if (!els.has(s)) els.set(s, element()); return els.get(s); };
   const heard = {};
-  const document = { hidden: false, body: element(), activeElement: null, addEventListener: (type, fn) => { (heard[type] ??= []).push(fn); }, createElement: element, querySelector: find, querySelectorAll: () => [] };
+  const document = { hidden: false, documentElement: element(), body: element(), activeElement: null, addEventListener: (type, fn) => { (heard[type] ??= []).push(fn); }, createElement: element, querySelector: find, querySelectorAll: () => [] };
   const context = vm.createContext({ document, fetch, console, history: { replaceState() {}, pushState() {}, back() {} }, addEventListener() {}, scrollTo() {}, clearTimeout,
     localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) }, setTimeout: (fn, ms) => setTimeout(fn, ms).unref() });
   vm.runInContext(SOURCE, context);

@@ -3,13 +3,13 @@
 **Self-hosted AI haircut try-on for your phone. Skip the recurring haircut app subscriptions.**
 
 [![Node >= 24](https://img.shields.io/badge/Node-%3E%3D24-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org)
-[![Zero npm dependencies](https://img.shields.io/badge/npm%20dependencies-0-d8a353)](#why-hair-studio)
+[![Zero npm dependencies](https://img.shields.io/badge/npm%20dependencies-0-1E7E28)](#why-hair-studio)
 [![Docker Ready](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](#run-with-docker)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Try realistic haircuts on your own selfies without paying weekly app fees or handing your photos to a third-party app server. **Hair Studio** runs locally with **zero npm dependencies**, stores your photos and database on your own machine, and sends edit requests directly to Google's Gemini image models (Nano Banana 2 & Pro) on your own API key for about **$0.07 per try-on**.
 
-![Hair Studio before and after showcase: Men's Burst Fade Mullet and Women's French Chin Bob](docs/images/hero-showcase.jpg)
+![Hair Studio before and after showcase: Men's Textured French Crop and Women's French Chin Bob](docs/images/hero-showcase.jpg)
 
 ---
 

@@ -6,6 +6,8 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 const STAR = '<svg class="star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"/></svg>';
 const BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
 const BIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>';
+const SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>';
+const MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>';
 const STATUS = { queued: 'Queued', rendering_front: 'Rendering front...', rendering_side: 'Rendering side...', done: 'Done', failed: 'Failed. Tap to retry' };
 const FIELDS_MENS = [['barber_script', 'Say this to your barber'], ['summary', 'The cut'], ['sides_and_back', 'Sides and back'], ['fade_or_taper', 'Fade or taper'], ['top_length_and_texture', 'Top: length and texture'], ['hairline_and_neck', 'Hairline and neck'], ['styling_product', 'Product'], ['daily_routine', 'Every morning']];
 const FIELDS_WOMENS = [['barber_script', 'Say this to your stylist'], ['summary', 'The cut'], ['sides_and_back', 'Length and perimeter'], ['fade_or_taper', 'Layers and weight'], ['top_length_and_texture', 'Bangs and face framing'], ['hairline_and_neck', 'Parting and hairline'], ['styling_product', 'Product'], ['daily_routine', 'Styling routine']];
@@ -13,7 +15,15 @@ const CATS = [['all', 'All'], ['ai', 'AI Picks'], ['short', 'Short'], ['medium',
 
 const EMPTY = { active_jobs: 0, configured: true, budget: null, image_usd: null, photo_sets: [], renders: [] };
 let state = EMPTY, styles = [], tweaks = {}, loaded = false, auth = null;
-const ui = { tab: store.get('tab') || 'photos', set: store.get('set'), cat: 'all', fav: false, beard: 'keep', quality: store.get('quality') === 'pro' ? 'pro' : 'standard', angle: 'front', detail: null, barber: false, picked: {}, sending: new Set() };
+const ui = { tab: store.get('tab') || 'photos', theme: store.get('theme') === 'light' ? 'light' : 'dark', set: store.get('set'), cat: 'all', fav: false, beard: 'keep', quality: store.get('quality') === 'pro' ? 'pro' : 'standard', angle: 'front', detail: null, barber: false, picked: {}, sending: new Set() };
+/** Sets 'dark' or 'light' on the page and the browser's own bars. The button shows the theme it switches to. */
+function applyTheme(t) {
+  const light = t === 'light', b = $('#themeBtn'), label = `Switch to ${light ? 'dark' : 'light'} theme`;
+  document.documentElement.dataset.theme = t;
+  $('meta[name="color-scheme"]').content = t; $('meta[name="theme-color"]').content = light ? '#fbfbfd' : '#0a0a0d';
+  b.innerHTML = light ? MOON : SUN; b.setAttribute('aria-label', label); b.title = label;
+}
+applyTheme(ui.theme);
 const isBusy = (r) => ['queued', 'rendering_front', 'rendering_side'].includes(r.status);
 const isWorking = (s) => ['queued', 'running'].includes(s);
 const currentSet = () => state.photo_sets.find((s) => s.id === ui.set) ?? state.photo_sets[0] ?? null;
@@ -287,6 +297,7 @@ function ask(title, lines, yes, danger = false) {
 
 const actions = {
   tab: (d) => go(d.tab),
+  theme: () => { ui.theme = ui.theme === 'light' ? 'dark' : 'light'; store.set('theme', ui.theme); applyTheme(ui.theme); },
   cat: (d) => { ui.cat = d.cat; draw(); },
   fav: (d) => { ui.fav = d.fav === '1'; draw(); },
   group: (d) => { const id = currentSet().id; if (currentSet().style_group !== d.group) return act('group', async () => { const s = await api('PATCH', `/api/photo-sets/${id}`, { style_group: d.group }); state.photo_sets = state.photo_sets.map((x) => (x.id === id ? s : x)); draw(); }); },
