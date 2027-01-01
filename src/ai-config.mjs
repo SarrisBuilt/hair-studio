@@ -187,13 +187,14 @@ export function readAi(env = process.env) {
   function readImage() {
     const asked = known(val('IMAGE_PROVIDER'), ['gemini', 'agy'], 'IMAGE_PROVIDER'), key = val('GEMINI_API_KEY'), both = flag('AGY_IMAGE_ENABLED'), sources = [];
     if (asked === 'gemini' && !key) throw new Bad('IMAGE_PROVIDER=gemini in .env needs GEMINI_API_KEY.');
-    function withModels(source, standard, pro, prefix, own) {
-      const standardModel = val(`${prefix}IMAGE_MODEL`) || standard, proModel = val(`${prefix}IMAGE_MODEL_PRO`) || pro, named = [standardModel, proModel, ...list(val(`${prefix}IMAGE_MODELS`))], where = `${prefix}IMAGE_MODEL, ${prefix}IMAGE_MODEL_PRO or ${prefix}IMAGE_MODELS`;
+    function withModels(source, named, own, where) {
+      const [standardModel, proModel] = named;
       if (source.mode === 'api' && named.some((m) => !DRAWS.test(m))) throw new Bad(`${where} in .env must hold Gemini picture models only, with "image" or "nano-banana" in the name.`);
       return { ...source, model: standardModel, effort: '', standardModel, proModel, models: offer(source.provider, named, own, where).map((m) => capability(m.id, m.source)) }; // a picture has no level to set
     }
-    if (key && (asked !== 'agy' || both)) sources.push(withModels(http('gemini'), ...IMAGE_MODELS, '', Object.fromEntries(IMAGE_MODELS.map((m) => [m, NONE]))));
-    sources.push(candidate('agy', asked === 'agy' || both, () => withModels(program('agy'), 'Gemini Helium (Low)', 'Gemini Neon (Medium)', 'AGY_', {})));
+    if (key && (asked !== 'agy' || both)) sources.push(withModels(http('gemini'), [val('IMAGE_MODEL') || IMAGE_MODELS[0], val('IMAGE_MODEL_PRO') || IMAGE_MODELS[1], ...list(val('IMAGE_MODELS'))], Object.fromEntries(IMAGE_MODELS.map((m) => [m, NONE])), 'IMAGE_MODEL, IMAGE_MODEL_PRO or IMAGE_MODELS'));
+    // With agy this model only hands the job on. Nano Banana draws either way, so Standard and Pro are the same there.
+    const passesOn = val('AGY_IMAGE_MODEL') || 'Gemini Helium (Low)'; sources.push(candidate('agy', asked === 'agy' || both, () => withModels(program('agy'), [passesOn, passesOn], {}, 'AGY_IMAGE_MODEL')));
     return ready(sources, readMode(val('IMAGE_MODE'), 'IMAGE_MODE'), asked === 'agy' || sources[0].mode !== 'api' ? 'subscription' : 'api', 'IMAGE_MODE', NO_IMAGE);
   }
 

@@ -102,7 +102,7 @@ test('pictures: Google only, by key, by agy, or both', () => {
     [{ ...G, AGY_IMAGE_ENABLED: '1', IMAGE_PROVIDER: 'agy' }, { mode: 'subscription', api, subscription }], [{ ...G, AGY_IMAGE_ENABLED: '1', IMAGE_PROVIDER: 'agy', IMAGE_MODE: 'api' }, { mode: 'api', api, subscription }], [{ ...G, AGY_IMAGE_ENABLED: '0' }, { mode: 'api', api }],
     [{ IMAGE_PROVIDER: 'gemini' }, 'invalid'], [{ ...G, IMAGE_PROVIDER: 'openai' }, 'invalid'], [{ ...G, IMAGE_MODE: 'subscription' }, 'disabled'], // one may be turned on in Settings [{ ...G, IMAGE_PROVIDER: 'agy', IMAGE_MODE: 'api' }, 'invalid'], [{ AGY_IMAGE_ENABLED: '1', IMAGE_MODE: 'api' }, 'invalid'],
   ]) assert.deepEqual(image(env), want, JSON.stringify(env));
-  const { image: l } = readAi({ ...G, IMAGE_MODELS: 'a-image,nano-banana-x', AGY_IMAGE_ENABLED: 'yes', AGY_IMAGE_MODEL: 'Gemini X', AGY_IMAGE_MODELS: 'Gemini Y' }), a = source(l, 'agy'); assert.deepEqual([ids(source(l, 'gemini')), ids(a), a.standardModel, a.proModel], [['gemini-3.1-flash-image', 'gemini-3-pro-image', 'a-image', 'nano-banana-x'], ['Gemini X', 'Gemini Neon (Medium)', 'Gemini Y'], 'Gemini X', 'Gemini Neon (Medium)']);
+  const { image: l } = readAi({ ...G, IMAGE_MODELS: 'a-image,nano-banana-x', AGY_IMAGE_ENABLED: 'yes', AGY_IMAGE_MODEL: 'Gemini X' }), a = source(l, 'agy'); assert.deepEqual([ids(source(l, 'gemini')), ids(a), a.standardModel, a.proModel], [['gemini-3.1-flash-image', 'gemini-3-pro-image', 'a-image', 'nano-banana-x'], ['Gemini X'], 'Gemini X', 'Gemini X']);
 });
 test('pictures: a text model is never offered for them', () => {
   assert.deepEqual(ids(source(readAi({ ...G, TEXT_MODELS: 'gemini-9-flash' }).image, 'gemini')), ['gemini-3.1-flash-image', 'gemini-3-pro-image']);
@@ -120,7 +120,7 @@ test('a mode, provider, model or effort that makes no sense is said, never worke
     [{ TEXT_PROVIDER: 'claude', CLAUDE_BIN: 'claude; rm -rf x' }, /CLAUDE_BIN/], [{ TEXT_PROVIDER: 'codex', CODEX_BIN: './codex' }, /CODEX_BIN/], [{ TEXT_PROVIDER: 'agy', AGY_QUOTA_RESERVE: '3' }, /AGY_QUOTA_RESERVE/], [{ TEXT_PROVIDER: 'agy', AGY_REQUIRE_TIER: long }, /AGY_REQUIRE_TIER/],
     [{ AI_BASE_URL: 'http://x/v1' }, /TEXT_MODEL/], [{ ...L, AI_BASE_URL: 'ftp://x' }, /http/], [{ ...L, AI_BASE_URL: 'http://u:p@x/v1' }, /password/], [{ ...L, AI_BASE_URL: 'http://x/v1?' }, /\?/], [{ ...L, AI_OUTPUT_MODE: 'xml' }, /AI_OUTPUT_MODE/], [{ ...L, AI_COST_PER_CALL_USD: '-1' }, /AI_COST/],
   ]) { const { text: t } = readAi(env); assert.equal(t.state, 'invalid', JSON.stringify(env)); assert.match(t.error, words); assert.deepEqual([t.start, t.sources], [null, []]); assert.doesNotMatch(t.error, /pasted|rm -rf|u:p@/); }
-  for (const env of [{ IMAGE_PROVIDER: 'agy', AGY_IMAGE_MODEL: 'Orchestrator (Carbon)' }, { IMAGE_PROVIDER: 'agy', AGY_IMAGE_MODELS: '-x' }, { ...G, IMAGE_MODELS: many.replaceAll('m', 'image-') }, { IMAGE_PROVIDER: 'agy', AGY_BIN: '-x' }]) assert.equal(image(env), 'invalid', JSON.stringify(env));
+  for (const env of [{ IMAGE_PROVIDER: 'agy', AGY_IMAGE_MODEL: 'Orchestrator (Carbon)' }, { IMAGE_PROVIDER: 'agy', AGY_IMAGE_MODEL: '-x' }, { ...G, IMAGE_MODELS: many.replaceAll('m', 'image-') }, { IMAGE_PROVIDER: 'agy', AGY_BIN: '-x' }]) assert.equal(image(env), 'invalid', JSON.stringify(env));
   assert.equal(readAi({ ...G, TEXT_MODEL: '-odd' }).text.state, 'ready'); // no command line, no danger
 });
 test('details of a source, and every key known for hiding', () => {

@@ -1,7 +1,7 @@
 // Which provider a job goes to: picked on the phone, checked by the server, kept with the job, and never changed afterwards.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FRONT, KEY, LEAKS, MODELS, SIDE, build, errorAnswer, sandbox, serve, tempDir, until } from '../support/helpers.mjs';
+import { AGY_MODELS, FRONT, KEY, LEAKS, MODELS, OTHER_MODELS, SIDE, build, errorAnswer, sandbox, serve, tempDir, until } from '../support/helpers.mjs';
 import { phone } from '../support/phone.mjs';
 
 const G = { GEMINI_API_KEY: KEY };
@@ -39,7 +39,7 @@ test('a model, effort or source picked on the phone is the one that runs', async
   const sb = sandbox(t), a = await serve(t, { sb, settings: { ...DUAL, IMAGE_MODELS: 'extra-image' } }), s = await a.addSet(), analyze = async (b) => { await post(a, `/api/photo-sets/${s.id}/analyze`, b); await a.settle(); };
   await analyze({ text_mode: 'subscription', text_model: 'opus', text_effort: 'max' }); await analyze({ text_mode: 'api', text_model: 'gemini-3.8-flash' }); await analyze({ text_provider: 'gemini', text_effort: 'high' });
   const c = await a.addCut(s, { image_mode: 'subscription', options: { quality: 'pro' } }); await a.settle(); await a.addCut(s, { image_model: 'extra-image' }); await a.settle(); await post(a, `/api/renders/${c.id}/barber`, { text_mode: 'subscription', text_provider: 'claude', text_model: 'haiku' }); await a.settle();
-  assert.deepEqual(jobRoutes(a).map(([, r]) => r), ['subscription|claude|opus|max', 'api|gemini|gemini-3.8-flash|default', `api|gemini|${MODELS.text}|high`, 'subscription|agy|Gemini Neon (Medium)|', 'api|gemini|extra-image|', 'subscription|claude|haiku|']); assert.deepEqual(a.fake.calls.map((x) => x.model), ['gemini-3.8-flash', MODELS.text, 'extra-image']);
+  assert.deepEqual(jobRoutes(a).map(([, r]) => r), ['subscription|claude|opus|max', 'api|gemini|gemini-3.8-flash|default', `api|gemini|${MODELS.text}|high`, 'subscription|agy|Gemini Helium (Low)|', 'api|gemini|extra-image|', 'subscription|claude|haiku|']); assert.deepEqual(a.fake.calls.map((x) => x.model), ['gemini-3.8-flash', MODELS.text, 'extra-image']);
   assert.deepEqual(sb.cli().filter((r) => r.args[0] === '-p').map((r) => r.args.slice(r.args.indexOf('--model'))), [['--model', 'opus', '--effort', 'max'], ['--model', 'haiku']]);
 });
 test('anything not on offer is a 400 that queues, saves and sends nothing', async (t) => {
@@ -114,9 +114,19 @@ test('phone: provider, model and effort are sent, and kept on the server', async
   await use(p, 'text', 'model', 'haiku'); assert.equal(p.find('#textEffortRow').hidden, true); await p.run('actions.analyze()'); await a.settle(); await idle(p);
   await use(p, 'image', 'model', 'extra-image'); assert.doesNotMatch(p.find('#quality').innerHTML, /aria-checked="true"/); await p.run("actions.style({ key: 'ivy-league' })"); await a.settle(); await idle(p);
   await p.run("actions.quality({ quality: 'pro' })"); assert.equal(p.find('#imageModel').value, MODELS.pro); await use(p, 'image', 'provider', 'subscription:agy'); assert.doesNotMatch(p.find('#quality').innerHTML, /\$/); assert.match(p.find('#imageHint').textContent, /not tracked here/); assert.equal(p.find('#imageModelRow').hidden, true); await p.run("actions.style({ key: 'ivy-league' })"); await a.settle();
-  assert.deepEqual(jobRoutes(a).map(([, r]) => r), ['subscription|claude|opus|low', 'subscription|claude|haiku|', 'api|gemini|extra-image|', 'subscription|agy|Gemini Neon (Medium)|']);
+  assert.deepEqual(jobRoutes(a).map(([, r]) => r), ['subscription|claude|opus|low', 'subscription|claude|haiku|', 'api|gemini|extra-image|', 'subscription|agy|Gemini Helium (Low)|']);
   const other = phone({ fetch: a.send }); await idle(other); assert.deepEqual([other.find('#textProvider').value, other.find('#textModel').value, JSON.stringify(other.run("choice('image')")), other.run('quality()')], ['subscription:claude', 'haiku', '{"image_mode":"subscription","image_provider":"agy"}', 'pro']); // another phone
   const { ai } = await a.state(); assert.deepEqual([ai.text.current, ai.image.current], [{ mode: 'subscription', provider: 'claude', model: 'haiku', effort: '' }, { mode: 'subscription', provider: 'agy', model: '', quality: 'pro' }]);
+});
+test('phone: pictures by agy need no model and show none to pick, and the key keeps its menus', async (t) => {
+  const HIDDEN = ['#quality', '#imageModelRow', '#s-imageModelRow'], AGY_ALL = { models: [...AGY_MODELS, ...OTHER_MODELS] }, rows = (p) => HIDDEN.map((x) => p.find(x).hidden), cut = async (a, p) => { await p.run("actions.style({ key: 'ivy-league' })"); await a.settle(); await idle(p); return [jobsOf(a).at(-1), (await a.state()).renders[0].status]; };
+  const sb = sandbox(t, AGY_ALL), a = await serve(t, { sb, settings: { ...DUAL, IMAGE_MODELS: 'extra-image' } }); await a.ai.settings(); await a.addSet(); const p = phone({ fetch: a.send }); await idle(p); plain(p); assert.deepEqual(rows(p), [false, false, false]);
+  await p.run("actions.quality({ quality: 'pro' })"); await use(p, 'image', 'provider', 'subscription:agy'); assert.deepEqual(rows(p), [true, true, true]); assert.equal(p.run("JSON.stringify(choice('image'))"), '{"image_mode":"subscription","image_provider":"agy"}');
+  const fast = ['subscription|agy|Gemini Helium (Low)|', 'done']; assert.deepEqual(await cut(a, p), fast); assert.equal(a.fake.calls.length, 0); await p.run('actions.settings()'); assert.deepEqual(rows(p), [true, true, true]);
+  a.db.setSetting('ai_image_default', JSON.stringify({ mode: 'subscription', provider: 'agy', model: 'Gemini Carbon (High)', quality: 'pro' })); const q = phone({ fetch: a.send }); await idle(q); plain(q); assert.deepEqual(rows(q), [true, true, true]); assert.deepEqual(await cut(a, q), fast); // a model kept from before
+  await use(q, 'text', 'provider', 'subscription:claude'); assert.deepEqual([q.find('#textEffortRow').hidden, q.find('#textModel').value], [false, 'sonnet']);
+  await use(q, 'image', 'provider', 'api:gemini'); assert.deepEqual(rows(q), [false, false, false]); assert.match(q.find('#s-imageModel').innerHTML, /extra-image/); assert.deepEqual(await cut(a, q), [`api|gemini|${MODELS.pro}|`, 'done']); // Pro was picked for the key, and still is
+  const other = sandbox(t, { models: [{ modelId: 'gemini-new-low', name: 'Gemini New (Low)' }] }), b = await serve(t, { sb: other, settings: AGY }); await b.ai.settings(); await b.addSet(); const r = phone({ fetch: b.send }); await idle(r); plain(r); assert.deepEqual([rows(r), await cut(b, r)], [[true, true, true], ['subscription|agy|Gemini New (Low)|', 'done']]); // the usual one is not offered any more
 });
 test('phone: a pick shows at once, and an older state that arrives later does not bring the one before back', async (t) => {
   const a = await serve(t, { settings: G }); await a.addSet(); let release, held = false; const wait = new Promise((r) => { release = r; }), p = phone({ fetch: async (u, o) => { if (u === '/api/ai/settings') { held = true; await wait; } return a.send(u, o); } }); await idle(p);
@@ -139,7 +149,8 @@ const buttons = (p) => [!/data-act="analyze" disabled/.test(p.find('#current').i
 test('phone, coming from 1.1: what this browser had picked still runs there, and never on the key .env starts with', async (t) => {
   for (const [saved, want, menus] of [
     [V1, ['subscription|claude|sonnet|high', 'subscription|agy|Gemini Helium (Low)|'], ['subscription:claude', 'sonnet', 'subscription:agy']],
-    [{ ...V1, 'textModel:subscription:claude': 'opus', 'textModel:api:gemini': 'gemini-3.8-flash', 'imageModel:subscription:agy': '', quality: 'pro' }, ['subscription|claude|opus|high', 'subscription|agy|Gemini Neon (Medium)|'], ['subscription:claude', 'opus', 'subscription:agy']],
+    [{ ...V1, 'textModel:subscription:claude': 'opus', 'textModel:api:gemini': 'gemini-3.8-flash', 'imageModel:subscription:agy': '', quality: 'pro' }, ['subscription|claude|opus|high', 'subscription|agy|Gemini Helium (Low)|'], ['subscription:claude', 'opus', 'subscription:agy']],
+    [{ ...V1, 'imageModel:subscription:agy': 'old-image' }, ['subscription|claude|sonnet|high', 'subscription|agy|Gemini Helium (Low)|'], ['subscription:claude', 'sonnet', 'subscription:agy']], // for pictures there is no model to pick with agy any more
     [{ textMode: 'api', 'textModel:api:gemini': 'gemini-3.8-flash', imageMode: 'api', 'imageModel:api:gemini': 'extra-image' }, ['api|gemini|gemini-3.8-flash|default', 'api|gemini|extra-image|'], ['api:gemini', 'gemini-3.8-flash', 'api:gemini']],
     [{ 'textModel:api:gemini': 'gemini-3.8-flash', quality: 'pro' }, ['api|gemini|gemini-3.8-flash|default', `api|gemini|${MODELS.pro}|`], ['api:gemini', 'gemini-3.8-flash', 'api:gemini']], // no mode: it used what .env starts with
   ]) {
@@ -154,7 +165,7 @@ test('phone, coming from 1.1: a pick that is not there now pauses the work until
   const OUT = { claudeAuth: { loggedIn: false }, tier: 'api-key' }, TWO = { ...G, TEXT_API_PROVIDERS: 'gemini', TEXT_SUB_PROVIDERS: 'claude,codex', AGY_IMAGE_ENABLED: '1' };
   for (const [what, conf, settings, saved] of [
     ['both signed out', OUT, DUAL, V1], ['both taken out of .env', {}, G, V1], ['another CLI in its place', {}, { ...DUAL, TEXT_SUB_PROVIDER: 'codex', AGY_IMAGE_ENABLED: '' }, { ...V1, 'textModel:subscription:claude': 'opus' }], ['two of them, and nothing says which', { tier: 'api-key' }, TWO, V1],
-    ['models that are gone', {}, DUAL, { ...V1, 'textModel:subscription:claude': 'old-text', 'imageModel:subscription:agy': 'old-image' }], ['gone from the key', {}, G, { 'textModel:api:gemini': 'old-text', 'imageModel:api:gemini': 'old-image' }], ['nonsense', {}, DUAL, { textMode: 'odd', imageMode: 'odd' }],
+    ['models that are gone', {}, DUAL, { textMode: 'subscription', imageMode: 'api', 'textModel:subscription:claude': 'old-text', 'imageModel:api:gemini': 'old-image' }], ['gone from the key', {}, G, { 'textModel:api:gemini': 'old-text', 'imageModel:api:gemini': 'old-image' }], ['nonsense', {}, DUAL, { textMode: 'odd', imageMode: 'odd' }],
   ]) {
     const a = await serve(t, { sb: sandbox(t, conf), settings }); await a.ai.warm(); await a.addSet(); const p = phone({ fetch: a.send, saved }); await idle(p); plain(p);
     assert.deepEqual([buttons(p), p.find('#stealGo').disabled, p.find('#setup').hidden], [[false, false, false], true, false], what); assert.match(p.find('#setupWhy').textContent, /Pictures: What this phone used before.*Analysis and notes: What this phone used before.*Pick a provider/, what);
@@ -185,7 +196,7 @@ test('a selected subscription that is turned off pauses its work, with the key n
 test('what the state says is what a bare request gets, for every way a selection can fail', async (t) => {
   const sb = sandbox(t), a = await serve(t, { sb, settings: { ...DUAL, IMAGE_MODELS: 'extra-image' } }), put = (kind, o) => a.db.setSetting(`ai_${kind}_default`, JSON.stringify(o)), agree = async (kind, ready, words) => { const l = (await a.state()).ai[kind]; assert.equal(l.state, ready ? 'ready' : 'unavailable', l.error); assert.ok(l.sources.some((x) => x.provider === 'gemini')); if (ready) { assert.equal(l.error, null); a.ai.pick(kind); } else { assert.match(l.error, words); assert.throws(() => a.ai.pick(kind)); } };
   const api = { mode: 'api', provider: 'gemini' }, sub = { mode: 'subscription' }, GONE = /does not offer the model or effort.*Pick another/, OFF = /turned off or not set up.*Pick an available provider/;
-  put('image', { ...sub, provider: 'agy', model: 'Gemini Nothing', quality: 'pro' }); assert.equal((await a.state()).ai.image.state, 'ready'); await a.ai.settings(); await agree('image', false, GONE); // agy says what it has once it was asked
+  put('image', { ...sub, provider: 'agy', model: 'Gemini Nothing', quality: 'pro' }); await agree('image', true); await a.ai.settings(); await agree('image', true); assert.equal(a.ai.pick('image').model, 'Gemini Helium (Low)'); // kept from when a model could be picked there
   for (const [kind, o, ready, words] of [['text', { ...api, model: MODELS.text, effort: 'low' }, true], ['text', { ...api, model: 'old', effort: 'default' }, false, GONE], ['text', { ...api, model: 'gemini-3.8-flash', effort: 'minimal' }, false, GONE], ['text', { ...sub, provider: 'codex', model: 'gpt-6-astra', effort: 'low' }, false, OFF], ['text', { mode: 'api', provider: 'openai', model: 'x', effort: 'low' }, false, /^The provider picked for this is turned off/], ['text', { ...sub, provider: 'claude', model: 'opus', effort: 'max' }, true],
     ['image', { ...api, model: '', quality: 'pro' }, true], ['image', { ...api, model: 'extra-image', quality: 'standard' }, true], ['image', { ...api, model: 'old-image', quality: 'pro' }, false, GONE], ['image', { ...sub, provider: 'agy', model: '', quality: 'pro' }, true]]) { put(kind, o); await agree(kind, ready, words); }
   sb.setConf({ claudeAuth: { loggedIn: false }, tier: 'api-key' }); await a.ai.settings({ fresh: true }); await agree('text', false, /^Claude CLI: Not signed in/); await agree('image', false, /^Antigravity CLI: .*not to a plan/);

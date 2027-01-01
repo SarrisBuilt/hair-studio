@@ -66,7 +66,7 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
   function live(s) {
     const listed = s.provider === 'agy' ? probes.last('agy')?.models : null; if (!listed || s.error) return s;
     const models = [...listed].sort((a, b) => s.models.some((m) => m.id === b) - s.models.some((m) => m.id === a)).map((id) => capability(id, 'live'));
-    return { ...s, models, model: listed.includes(s.model) ? s.model : models[0].id };
+    const model = listed.includes(s.model) ? s.model : models[0].id; return { ...s, models, model, ...(s.standardModel && { standardModel: model, proModel: model }) };
   }
   const sourcesOn = (kind) => config[kind].sources.filter((s) => isOn(kind, s)).map(live);
   /** Why a source that is on cannot run now, or null. */
@@ -81,7 +81,7 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
     const saved = savedPick(kind), { start, wants, sources } = config[kind];
     let first = start && sources.find((s) => same(s, start));
     if (!first && wants === 'subscription') { const on = sources.filter((s) => s.mode === 'subscription' && !s.error && isOn(kind, s)); first = on.find((s) => same(s, saved)) ?? on[0]; }
-    if (saved && !(saved.env && first?.mode === 'subscription')) { const { env: byEnv, ...pick } = saved; return pick; }
+    if (saved && !(saved.env && first?.mode === 'subscription')) { const { env: byEnv, ...pick } = saved; return kind === 'image' && pick.provider === 'agy' ? { ...pick, model: '' } : pick; } // nobody picks a model for pictures by agy; one kept from when that was possible does not count
     if (!first) return null;
     const { mode, provider, model, effort } = live(first);
     return kind === 'text' ? { mode, provider, model, effort } : { mode, provider, model: '', quality: 'standard' };

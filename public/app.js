@@ -44,6 +44,8 @@ const pickOf = (kind) => layerOf(kind).current;
 /** The source in use, or null when it is not there any more. */
 const sourceOf = (kind) => { const { current: c, sources } = layerOf(kind); return sources.find((s) => s.mode === c?.mode && s.provider === c.provider) ?? null; };
 const quality = () => pickOf('image')?.quality ?? (store.get('quality') === 'pro' ? 'pro' : 'standard');
+/** agy draws with Nano Banana whichever model passes the job on, so for pictures there is no model or quality to pick there. */
+const viaAgy = () => pickOf('image')?.provider === 'agy';
 /** The picture model beside Standard and Pro, when one is picked. */
 const extraModel = () => pickOf('image')?.model || null;
 // ---- picks from version 1.1, which every browser kept for itself: textMode, textModel:<mode>:<provider>, the same for image, and quality ----
@@ -60,7 +62,7 @@ function v1Pick(kind, { current, sources, enabled_sources: enabled }) {
     s = hits.length === 1 && sources.find((x) => x.mode === mode && x.provider === hits[0].provider); if (!s) return false;
   } else s = sources.find((x) => x.mode === current?.mode && x.provider === current.provider);
   const model = s && store.get(`${kind}Model:${s.mode}:${s.provider}`); if (!s || !(mode || model || pro)) return null;
-  const { provider } = s, extra = model && ![s.standardModel, s.proModel].includes(model) ? model : '', cap = s.models.find((m) => m.id === (kind === 'text' ? model || s.model : extra || (pro ? s.proModel : s.standardModel)));
+  const { provider } = s, extra = model && provider !== 'agy' && ![s.standardModel, s.proModel].includes(model) ? model : '', cap = s.models.find((m) => m.id === (kind === 'text' ? model || s.model : extra || (pro ? s.proModel : s.standardModel)));
   if (!cap) return false;
   return kind === 'text' ? { mode: s.mode, provider, model: cap.id, effort: cap.id === s.model ? s.effort : cap.defaultEffort } : { mode: s.mode, provider, model: extra, quality: pro ? 'pro' : 'standard' };
 }
@@ -299,7 +301,7 @@ function drawAi() {
   for (const at of ['', 's-']) for (const kind of ['text', 'image']) drawMenus(at, kind);
   $('#textAi').hidden = !many('text'); $('#textProviderRow').hidden = many('text') < 2 && !!t; $('#imageProviderRow').hidden = many('image') < 2 && (!!i || !many('image')); // one is enough to choose from when the pick is gone
   put($('#quality'), QUALITY.map(([k, n]) => `<button type="button" role="radio" data-act="quality" data-quality="${k}" aria-checked="${!extra && quality() === k}"${i ? '' : ' disabled'}>${n}${i ? price(modelFor(i, k)) : ''}</button>`).join(''));
-  $('#imageModelRow').hidden = !extra && !i?.models.some((m) => ![i.standardModel, i.proModel].includes(m.id));
+  $('#quality').hidden = $('#s-imageModelRow').hidden = viaAgy(); $('#imageModelRow').hidden = viaAgy() || !extra && !i?.models.some((m) => ![i.standardModel, i.proModel].includes(m.id));
   const hints = { text: t ? billing(t, `Runs on your ${t.label} API key.`) : many('text') ? GONE : '', image: i ? billing(i, `Estimated price per picture${extra ? `${price(extra)}` : ''}. A side view is a second picture.`) : many('image') ? GONE : 'A side view is a second picture.' };
   for (const at of ['', 's-']) for (const kind of ['text', 'image']) $(`#${at}${kind}Hint`).textContent = hints[kind];
 }
@@ -371,7 +373,7 @@ function drawDetail() {
   put($('#dActs'), r.front ? `<button class="btn primary wide" data-act="barber">Show the ${r.style_group === 'womens' ? 'Stylist' : 'Barber'}</button>` : '');
   $('#tweakGo').disabled = !works('image');
   const q = r.options.quality, i = sourceOf('image'), extra = extraModel();
-  $('#tweakHint').textContent = `Makes a new ${extra ? '' : q === 'pro' ? 'Pro ' : 'Standard '}picture${extra ? ` with ${extra}` : ''}${i ? price(extra ?? modelFor(i, q)) : ''}${r.options.renderSide ? ' for each view' : ''}.`;
+  $('#tweakHint').textContent = `Makes a new ${extra || viaAgy() ? '' : q === 'pro' ? 'Pro ' : 'Standard '}picture${extra ? ` with ${extra}` : ''}${i ? price(extra ?? modelFor(i, q)) : ''}${r.options.renderSide ? ' for each view' : ''}.`;
   el.hidden = false;
 }
 const HEX = /^#[0-9A-F]{6}$/i;

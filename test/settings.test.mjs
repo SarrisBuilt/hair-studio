@@ -71,8 +71,8 @@ test('a CLI that is not there, not signed in, on a key or unclear is not connect
   }
 });
 test('agy offers what it lists itself: all of its Gemini models, and none that are not', async (t) => {
-  const sb = sandbox(t, FULL), a = await serve(t, { sb, settings: { TEXT_PROVIDER: 'agy', IMAGE_PROVIDER: 'agy', AGY_IMAGE_MODELS: 'Gemini Nothing' } }); assert.equal((await a.state()).ai.text.checking, true); const { ai } = await get(a); assert.equal(NAMES.length, 15);
-  for (const [layer, first] of [[ai.text, ['Gemini Neon (Medium)']], [ai.image, ['Gemini Helium (Low)', 'Gemini Neon (Medium)']]]) { const { models } = of(layer, 'agy'); assert.deepEqual([layer.checking, models.map((m) => m.id).sort(), models.slice(0, first.length).map((m) => m.id).sort()], [false, [...NAMES].sort(), first]); assert.deepEqual(models[0].efforts, []); assert.equal(models[0].source, 'live'); }
+  const sb = sandbox(t, FULL), a = await serve(t, { sb, settings: { TEXT_PROVIDER: 'agy', IMAGE_PROVIDER: 'agy' } }); assert.equal((await a.state()).ai.text.checking, true); const { ai } = await get(a); assert.equal(NAMES.length, 15);
+  for (const [layer, first] of [[ai.text, ['Gemini Neon (Medium)']], [ai.image, ['Gemini Helium (Low)']]]) { const { models } = of(layer, 'agy'); assert.deepEqual([layer.checking, models.map((m) => m.id).sort(), models.slice(0, first.length).map((m) => m.id).sort()], [false, [...NAMES].sort(), first]); assert.deepEqual(models[0].efforts, []); assert.equal(models[0].source, 'live'); }
   const s = await a.addSet(); for (const m of ['Gemini Hydrogen (XHigh)', 'Gemini Carbon (Low)']) { await analyze(a, s, { text_model: m }); await a.addCut(s, { image_model: m }); await a.settle(); assert.deepEqual([lastRoute(a).model, (await a.state()).renders[0].status], [m, 'done']); } for (const m of ['Gemini Nothing', ...OTHER_MODELS.map((x) => x.name)]) assert.equal((await analyze(a, s, { text_model: m })).status, 400, m);
 });
 

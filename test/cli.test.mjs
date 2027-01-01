@@ -144,7 +144,7 @@ test('agy: settings that point it at an API key, or that cannot be read, mean it
   assert.deepEqual([c.sb.helps(), c.sb.lines('usage.log'), c.sb.starts()], [[], [], []]); for (const fine of ['{}', '{"modelProvider":""}', '{"permissions":{"allow":[]}}']) { rmSync(file, { recursive: true }); writeFileSync(file, fine); await c.say(); } c.free();
 });
 test('agy: only Gemini models that are one model', async (t) => {
-  const c = client(t, 'agy', {}, { TEXT_MODELS: 'Gemini Nothing, Other maker, claude-x, Many hands', AGY_IMAGE_MODELS: 'Other maker' }); for (const model of ['Gemini Nothing', 'Other maker', 'claude-x', 'Many hands']) { const e = await failure(c.say('x', { model })); assert.equal(e.code, 'model'); assert.ok(e.message.includes(model)); } assert.equal(await code(c.draw('x', { model: 'Other maker' })), 'model'); assert.equal(c.sb.prompts().length, 0);
+  const c = client(t, 'agy', {}, { TEXT_MODELS: 'Gemini Nothing, Other maker, claude-x, Many hands', AGY_IMAGE_MODEL: 'Other maker' }); for (const model of ['Gemini Nothing', 'Other maker', 'claude-x', 'Many hands']) { const e = await failure(c.say('x', { model })); assert.equal(e.code, 'model'); assert.ok(e.message.includes(model)); } assert.equal(await code(c.draw('x', { model: 'Other maker' })), 'model'); assert.equal(c.sb.prompts().length, 0);
 });
 test('agy: one admission at a time over both kinds of work, and every place is given back', async (t) => {
   const c = client(t, 'agy', { remaining: 0.045, slowUsage: 80, delay: 400 * SLOW }), got = await Promise.allSettled([c.say(), c.draw(), c.say()]); assert.deepEqual(got.map((x) => x.reason?.code), [undefined, undefined, 'quota']); // 4.5% left: room for two, not for a third

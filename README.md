@@ -118,7 +118,7 @@ Two parts of the app use AI, and each has its own source. A failure in one never
 
 **API keys** are read from `.env`. One key is used for the analysis and the notes by itself. With more than one, name the provider in `TEXT_PROVIDER`, or list several in `TEXT_API_PROVIDERS=gemini,openai` to switch between them in the app.
 
-**Provider, model and effort.** The Photos page has menus for the analysis and the notes, Try On has them for the pictures, and Settings has both. A menu shows only when there is something to choose. The pick is kept on the server, so it is the same on every phone, and each job keeps the provider, model and effort it was asked for with: trying again goes to that same one, or is refused when it is turned off. Add models with `TEXT_MODELS` and `IMAGE_MODELS`; for `agy`, the app lists every Gemini model your plan offers, except the Orchestrator ones. For pictures by API key, only Gemini's image models are offered.
+**Provider, model and effort.** The Photos page has menus for the analysis and the notes, Try On has them for the pictures, and Settings has both. A menu shows only when there is something to choose. The pick is kept on the server, so it is the same on every phone, and each job keeps the provider, model and effort it was asked for with: trying again goes to that same one, or is refused when it is turned off. Add models with `TEXT_MODELS` and `IMAGE_MODELS`; for `agy`, the app lists every Gemini model your plan offers, except the Orchestrator ones. For pictures by API key, only Gemini's image models are offered. With `agy` there is no model or quality to pick for pictures: Nano Banana draws them, and the model that passes the job on makes no difference to that.
 
 **More effort** takes longer and uses more. `default` sends no level at all, so the provider or the CLI decides. A model you added yourself has only that one, because which levels it takes is not known here: `TEXT_CUSTOM_EFFORTS=low,medium,high` says it. An OpenAI-compatible server is offered low to xhigh until you do. The Claude CLI also takes Anthropic's full names, such as `claude-sonnet-4-6`, with the levels those have. With an API key, the budget sets aside more for the levels from high up.
 
@@ -218,7 +218,7 @@ Real environment variables always override `.env`. Values are single-line; wrap 
 | `IMAGE_PROVIDER` | *(auto)* | `gemini` or `agy`. |
 | `AGY_IMAGE_ENABLED`, `IMAGE_MODE` | `0`, *(auto)* | Offer `agy` next to the key, and which to start with: `api` or `subscription`. |
 | `IMAGE_MODEL`, `IMAGE_MODEL_PRO`, `IMAGE_MODELS` | `gemini-3.1-flash-image`, `gemini-3-pro-image`, *(empty)* | Standard and Pro try-on models with a key, and extra ones for the menu. |
-| `AGY_IMAGE_MODEL`, `AGY_IMAGE_MODEL_PRO`, `AGY_IMAGE_MODELS` | `Gemini Helium (Low)`, `Gemini Neon (Medium)`, *(empty)* | The same for `agy`. |
+| `AGY_IMAGE_MODEL` | `Gemini Helium (Low)` | The model that passes picture jobs on to Nano Banana in `agy`. When the plan does not offer it, another one of its Gemini models does. |
 | `TEXT_PROVIDER` | *(auto)* | Who does the analysis and the notes. See [Choose Your AI](#choose-your-ai). |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | *(empty)* | Keys for those providers. |
 | `AI_BASE_URL`, `AI_API_KEY` | *(empty)* | Address and optional key of an OpenAI-compatible server. |
