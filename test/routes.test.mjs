@@ -19,7 +19,7 @@ const post = (a, url, b = {}) => a.call('POST', url, b);
 
 test('the state says who does the work, and nothing that is private', async (t) => {
   const a = await serve(t, { sb: sandbox(t), settings: { ...DUAL, IMAGE_MODELS: 'extra-image', CLAUDE_BIN: '/opt/private/claude' } }), { text, image } = (await a.state()).ai;
-  assert.deepEqual([text.state, text.error, text.current, text.sources.map((s) => [s.mode, s.provider, s.label, s.billing])], ['ready', null, { mode: 'api', provider: 'gemini', model: MODELS.text, effort: 'default' }, [['api', 'gemini', 'Google Gemini', 'api'], ['subscription', 'claude', 'Claude CLI', 'subscription']]]);
+  assert.deepEqual([text.state, text.error, text.current, text.sources.map((s) => [s.mode, s.provider, s.label, s.billing])], ['ready', null, { mode: 'api', provider: 'gemini', model: MODELS.text, effort: 'default' }, [['api', 'gemini', 'Gemini API', 'api'], ['subscription', 'claude', 'Claude CLI', 'subscription']]]);
   assert.deepEqual(of(text, 'gemini').models[1], { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash', efforts: ['default', 'low', 'medium', 'high'], defaultEffort: 'default', source: 'builtin' }); assert.deepEqual(ids(of(text, 'claude')), ['sonnet', 'opus', 'haiku']);
   assert.deepEqual([image.state, image.error, image.current, image.sources.map((s) => s.provider)], ['ready', null, { mode: 'api', provider: 'gemini', model: '', quality: 'standard' }, ['gemini', 'agy']]);
   const key = of(image, 'gemini'); assert.deepEqual([key.standardModel, key.proModel, ids(key), key.usd[MODELS.pro], of(image, 'agy').usd], [MODELS.standard, MODELS.pro, [MODELS.standard, MODELS.pro, 'extra-image'], 0.134, null]);
@@ -104,11 +104,11 @@ test('a cut from a subscription stays there when only another model is asked for
 // ---- the phone ----
 test('phone: one source and no extra models show no more than there is to choose', async (t) => {
   const a = await serve(t, { settings: G }); await a.addSet(); const p = phone({ fetch: a.send }); await idle(p); assert.deepEqual(['#textProviderRow', '#imageProviderRow', '#imageModelRow', '#textAi', '#textEffortRow'].map((x) => p.find(x).hidden), [true, true, true, false, false]);
-  assert.deepEqual([p.find('#textModel').value, p.find('#textEffort').value], [MODELS.text, 'default']); assert.match(p.find('#textEffort').innerHTML, /value="minimal">Minimal<.*value="high">High</); assert.match(p.find('#textHint').textContent, /Google Gemini API key/); assert.match(p.find('#imageHint').textContent, /Estimated price/);
+  assert.deepEqual([p.find('#textModel').value, p.find('#textEffort').value], [MODELS.text, 'default']); assert.match(p.find('#textEffort').innerHTML, /value="minimal">Minimal<.*value="high">High</); assert.match(p.find('#textHint').textContent, /billed to your own Gemini API key/); assert.match(p.find('#imageHint').textContent, /billed to your own Gemini API key\. Estimated price per picture \(~\$0\.07\)/);
 });
 test('phone: provider, model and effort are sent, and kept on the server', async (t) => {
   const sb = sandbox(t), a = await serve(t, { sb, settings: { ...DUAL, IMAGE_MODELS: 'extra-image' } }); await a.addSet(); const p = phone({ fetch: a.send }); await idle(p); plain(p);
-  assert.match(p.find('#textProvider').innerHTML, /value="api:gemini">Google Gemini \(API key\)<.*value="subscription:claude">Claude CLI \(subscription\)</); assert.deepEqual([p.find('#textProvider').value, p.find('#imageModelRow').hidden], ['api:gemini', false]);
+  assert.match(p.find('#textProvider').innerHTML, /label="Subscription">.*value="subscription:claude">Claude CLI<.*label="API key or own server">.*value="api:gemini">Gemini API</); assert.deepEqual([p.find('#textProvider').value, p.find('#imageModelRow').hidden], ['api:gemini', false]);
   await use(p, 'text', 'provider', 'subscription:claude'); assert.match(p.find('#textHint').textContent, /Claude CLI.*not tracked here/); assert.deepEqual([p.find('#textModel').value, p.find('#textEffort').value], ['sonnet', 'high']);
   await use(p, 'text', 'effort', 'low'); await use(p, 'text', 'model', 'opus'); assert.equal(p.find('#textEffort').value, 'low'); await p.run('actions.analyze()'); await a.settle(); await idle(p); // the level goes along to a model that has it
   await use(p, 'text', 'model', 'haiku'); assert.equal(p.find('#textEffortRow').hidden, true); await p.run('actions.analyze()'); await a.settle(); await idle(p);

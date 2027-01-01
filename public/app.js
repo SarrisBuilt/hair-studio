@@ -90,7 +90,7 @@ let saving = Promise.resolve(), unsaved = 0;
 /** Shows a pick at once and keeps it on the server, one after the other in the order they were made. */
 function keep(kind, pick) {
   Object.assign(state.ai[kind], { current: pick, state: 'ready', error: null }); unsaved++; draw();
-  saving = saving.then(() => api('POST', '/api/ai/settings', { [kind]: pick })).catch((e) => { if (!locked()) toast(e.message, true); }).then(() => { if (!--unsaved) return refresh(); });
+  saving = saving.then(() => api('POST', '/api/ai/settings', { [kind]: pick })).then(() => say('Saved.')).catch((e) => { if (!locked()) toast(e.message, true); }).then(() => { if (!--unsaved) return refresh(); });
   return saving;
 }
 /** One of the menus was used, on the page or in Settings: part is 'provider', 'model' or 'effort'. */
@@ -113,8 +113,10 @@ const modelFor = (s, quality) => (quality === 'pro' ? s.proModel : s.standardMod
 const price = (model) => { const usd = sourceOf('image')?.usd?.[model]; return usd ? ` (~$${usd.toFixed(2)})` : ''; };
 const QUALITY = [['standard', 'Standard'], ['pro', 'Pro']];
 
+/** The line at the top of Settings. */
+function say(text, bad = false) { const note = $('#settingsNote'); note.textContent = text; note.className = bad ? 'hint problem' : 'hint'; }
 function toast(text, bad = false) {
-  if ($('#settings').open) { $('#settingsNote').textContent = text; return; } // it covers the toasts
+  if ($('#settings').open) return say(text, bad); // it covers the toasts
   const t = document.createElement('div'); t.className = `toast${bad ? ' bad' : ''}`; t.textContent = text; $('#toasts').append(t);
   while ($('#toasts').children.length > 3) $('#toasts').firstChild.remove();
   setTimeout(() => t.remove(), bad ? 6000 : 2800);
@@ -181,7 +183,6 @@ document.addEventListener('change', async (e) => {
   const t = e.target;
   if (t.id === 'setSelect') { chooseSet(t.value); return; }
   if (t.dataset.choose) { await choose(t.dataset.kind, t.dataset.choose, t.value); return; }
-  if (t.dataset.sub) { await loadSettings('POST', '/api/ai/settings', { [`${t.dataset.sub}_subscriptions`]: { [t.dataset.provider]: t.checked } }); return; }
   if (t.dataset.pick) {
     const file = t.files[0], setId = currentSet()?.id; t.value = ''; if (!file) return; // the set on screen now: opening the picture takes a moment
     try {
@@ -282,16 +283,19 @@ function drawBusy() {
   const first = busy.findLast((r) => r.status !== 'queued') ?? busy.at(-1);
   if (first) put(tray, `<span>${esc(first.style_name)}: ${STATUS[first.status].replace('...', '')}${busy.length > 1 ? `, ${busy.length - 1} more` : ''}</span>`);
 }
-const MODES = { subscription: 'subscription', api: 'API key' };
+const MODES = { text: { subscription: 'Subscription', api: 'API key or own server' }, image: { subscription: 'Subscription', api: 'API key' } };
 const EFFORTS = { default: 'Default', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' };
 const GONE = 'The AI picked for this is turned off or not set up any more. Pick a provider above to go on.';
 /** A model picked earlier and gone since then stays in the menu, marked, until another one is picked. */
 const modelOptions = (models, now, checking) => [...(models.some((m) => m.id === now) ? [] : [{ id: now, label: `${now}${checking ? '' : ' (not offered any more)'}` }]), ...models].map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
-const billing = (s, paid) => (s.billing === 'subscription' ? `Runs on the subscription signed in to ${s.label} on the server. What it uses is not tracked here.` : paid);
+const billing = (s) => (s.billing === 'subscription' ? `Runs on the subscription signed in to ${s.label} on the server. What it uses is not tracked here.`
+  : s.provider === 'openai-compatible' ? 'Runs on the server set in AI_BASE_URL. Anything it charges is billed to you.' : `Each request is billed to your own ${s.label} key.`);
+/** Every provider of a kind, by how it is paid for. One that cannot be picked now stays in the menu, greyed out, and says why. */
+const providerOptions = (kind, all) => Object.entries(MODES[kind]).map(([mode, title]) => `<optgroup label="${title}">${all.filter((x) => x.mode === mode).map((x) => `<option value="${mode}:${x.provider}"${x.why ? ' disabled' : ''}>${esc(x.label)}${x.why ? ` (${esc(x.why)})` : ''}</option>`).join('')}</optgroup>`).join('');
 /** Provider, model and effort menus of one kind. at: '' for the ones on the page, 's-' for the same ones in Settings. */
 function drawMenus(at, kind) {
-  const { sources, checking } = layerOf(kind), s = sourceOf(kind), el = (part) => $(`#${at}${kind}${part}`), menu = (part, html, value) => { const m = el(part); put(m, html); m.value = value; m.disabled = !html; };
-  menu('Provider', `${s || !sources.length ? '' : '<option value="">Pick one</option>'}${sources.map((x) => `<option value="${x.mode}:${x.provider}">${esc(x.label)} (${MODES[x.mode]})</option>`).join('')}`, s ? `${s.mode}:${s.provider}` : '');
+  const { sources, options = sources, checking } = layerOf(kind), s = sourceOf(kind), el = (part) => $(`#${at}${kind}${part}`), menu = (part, html, value) => { const m = el(part); put(m, html); m.value = value; m.disabled = !html; };
+  menu('Provider', options.length ? `${s ? '' : '<option value="" disabled>Pick one</option>'}${providerOptions(kind, options)}` : '', s ? `${s.mode}:${s.provider}` : '');
   const model = s && (kind === 'text' ? pickOf(kind).model : extraModel() ?? modelFor(s, quality())); menu('Model', s ? modelOptions(s.models, model, checking) : '', model ?? '');
   if (kind === 'text') { const levels = s?.models.find((m) => m.id === model)?.efforts ?? []; el('EffortRow').hidden = levels.length < 2; menu('Effort', levels.map((x) => `<option value="${x}">${EFFORTS[x]}</option>`).join(''), pickOf(kind)?.effort ?? ''); }
 }
@@ -301,26 +305,40 @@ function drawAi() {
   for (const at of ['', 's-']) for (const kind of ['text', 'image']) drawMenus(at, kind);
   $('#textAi').hidden = !many('text'); $('#textProviderRow').hidden = many('text') < 2 && !!t; $('#imageProviderRow').hidden = many('image') < 2 && (!!i || !many('image')); // one is enough to choose from when the pick is gone
   put($('#quality'), QUALITY.map(([k, n]) => `<button type="button" role="radio" data-act="quality" data-quality="${k}" aria-checked="${!extra && quality() === k}"${i ? '' : ' disabled'}>${n}${i ? price(modelFor(i, k)) : ''}</button>`).join(''));
-  $('#quality').hidden = $('#s-imageModelRow').hidden = viaAgy(); $('#imageModelRow').hidden = viaAgy() || !extra && !i?.models.some((m) => ![i.standardModel, i.proModel].includes(m.id));
-  const hints = { text: t ? billing(t, `Runs on your ${t.label} API key.`) : many('text') ? GONE : '', image: i ? billing(i, `Estimated price per picture${extra ? `${price(extra)}` : ''}. A side view is a second picture.`) : many('image') ? GONE : 'A side view is a second picture.' };
-  for (const at of ['', 's-']) for (const kind of ['text', 'image']) $(`#${at}${kind}Hint`).textContent = hints[kind];
+  $('#s-textModelRow').hidden = !t; $('#s-imageModelRow').hidden = viaAgy() || !i; $('#quality').hidden = viaAgy(); $('#imageModelRow').hidden = viaAgy() || !extra && !i?.models.some((m) => ![i.standardModel, i.proModel].includes(m.id));
+  const estimate = i && price(extra ?? modelFor(i, quality())), hints = { text: t ? billing(t) : many('text') ? GONE : '', image: i ? `${billing(i)}${estimate ? ` Estimated price per picture${estimate}.` : ''} A side view is a second picture.` : many('image') ? GONE : 'A side view is a second picture.' };
+  for (const [kind, s] of [['text', t], ['image', i]]) { $(`#${kind}Hint`).textContent = hints[kind]; $(`#s-${kind}Hint`).textContent = s ? hints[kind] : ''; } // without one, Settings says why at the top
 }
 // ---- Settings: which subscriptions this app may use, and what it uses when nothing else is picked ----
-const KEY_STATUS = { on: 'Set in .env, ready to use.', unused: 'Set in .env, but not offered for pictures: IMAGE_PROVIDER=agy leaves it out. Add AGY_IMAGE_ENABLED=1 to offer both.', none: 'Not set. To use one, add GEMINI_API_KEY to .env and restart Hair Studio.' };
+/** What the pill of each state says and its color. What needs somebody comes first: the one at the top shows the first that is true. */
+const STATE_TAGS = { checking: ['Checking...', ''], invalid: ['Needs a fix', 'warn'], unavailable: ['Pick a provider', 'warn'], ready: ['Configured', 'good'], disabled: ['Off (optional)', ''] };
+const API_TAGS = { configured: ['Configured', 'good'], excluded: ['Excluded', ''], not_set: ['Not set', ''] };
+const setTag = (id, [text, tone]) => { const el = $(`#tag-${id}`); el.textContent = text; el.className = `tag ${tone}`; };
+/** Text with the names of settings in it, such as GEMINI_API_KEY in .env, those set as code. */
+const coded = (s) => esc(s).replace(/\.env\b|\b[A-Z]+(?:_[A-Z]+)+(?:=\w+)?/g, '<code>$&</code>');
+const apiRow = ({ label, status, hint }) => `<div class="line"><span class="name"><b>${esc(label)}</b><span class="tag ${API_TAGS[status][1]}">${API_TAGS[status][0]}</span></span></div><small>${coded(hint)}</small>`;
+const linkOf = (kind, provider) => ui.links?.connections[kind].find((x) => x.provider === provider);
 function drawSettings() {
-  for (const [kind, provider] of [['text', 'agy'], ['text', 'claude'], ['text', 'codex'], ['image', 'agy']]) {
-    const c = ui.links?.connections[kind].find((x) => x.provider === provider), box = $(`#sub-${kind}-${provider}`);
-    box.checked = !!c?.enabled; box.disabled = !c || (!c.enabled && !c.connected); // off always works, on needs a sign-in that is there
-    $(`#why-${kind}-${provider}`).textContent = c ? c.connected ? 'Connected' : c.message ?? 'Not checked yet' : ui.looking ? 'Checking...' : layerOf(kind).error ?? 'Not checked yet';
+  const unknown = ui.looking ? 'Checking...' : 'Not checked', states = ['text', 'image'].map((kind) => (!ui.links && ui.looking ? 'checking' : layerOf(kind).state));
+  setTag('all', STATE_TAGS[Object.keys(STATE_TAGS).find((s) => states.includes(s))]);
+  for (const [n, kind] of ['text', 'image'].entries()) {
+    const { error } = layerOf(kind), rows = ui.links?.api_providers?.[kind].map(apiRow) ?? [`<small>${ui.links ? 'Restart Hair Studio to see the API keys here.' : unknown}</small>`];
+    setTag(kind, STATE_TAGS[states[n]]); $(`#problem-${kind}`).hidden = !error; put($(`#problem-${kind}`), coded(error)); $(`#problem-${kind}`).className = `hint${states[n] === 'disabled' ? '' : ' problem'}`;
+    put($(`#apis-${kind}`), kind === 'text' ? rows.map((x) => `<li>${x}</li>`).join('') : rows[0]); // for pictures it is one row, below the CLI
   }
-  $('#keyStatus').textContent = ui.links ? KEY_STATUS[ui.links.gemini_api_key] : 'Checking...';
-  $('#recheck').disabled = ui.looking; $('#recheck').textContent = ui.looking ? 'Checking...' : 'Refresh';
+  for (const [kind, provider] of [['text', 'agy'], ['text', 'claude'], ['text', 'codex'], ['image', 'agy']]) {
+    const c = linkOf(kind, provider), id = `${kind}-${provider}`, b = $(`#sub-${id}`);
+    b.setAttribute('aria-checked', String(!!c?.enabled)); b.disabled = !c || (!c.enabled && !c.connected); // off always works, on needs a sign-in that is there
+    $(`#on-${id}`).textContent = c?.enabled ? 'On' : 'Off'; $(`#why-${id}`).textContent = (!c?.connected && c?.message) || '';
+    setTag(id, !c ? [unknown, ''] : c.connected ? ['Connected', 'good'] : ['Not connected', c.enabled ? 'warn' : '']);
+  }
+  $('#recheck').setAttribute('aria-busy', String(ui.looking)); $('#recheckText').textContent = ui.looking ? 'Checking...' : 'Refresh'; // not disabled meanwhile: that would take the focus away
 }
 /** Reads or changes the settings. The answer is always the whole of them. */
 async function loadSettings(method, url, body) {
-  if (ui.looking) return drawSettings(); // puts a switch back that was tapped meanwhile
-  ui.looking = true; $('#settingsNote').textContent = 'Checking the sign-ins on the server...'; draw();
-  try { await saving; ui.links = await api(method, url, body); if (!unsaved) state.ai = withV1(ui.links.ai); $('#settingsNote').textContent = body ? 'Saved.' : ''; } catch (e) { if (!locked()) toast(e.message, true); }
+  if (ui.looking) return;
+  ui.looking = true; say('Checking the sign-ins on the server...'); draw();
+  try { await saving; ui.links = await api(method, url, body); if (!unsaved) state.ai = withV1(ui.links.ai); say(body ? 'Saved.' : ''); } catch (e) { if (!locked()) toast(e.message, true); }
   ui.looking = false; draw(); await refresh();
 }
 /** The parts that stand in the page itself: price strip, setup note, sign-in, the AI choices and the buttons that need them. */
@@ -428,6 +446,7 @@ const actions = {
   quality: (d) => { const s = sourceOf('image'); if (s) return choose('image', 'model', modelFor(s, d.quality)); },
   settings: () => { $('#settings').showModal(); history.pushState({ layer: 1 }, ''); return loadSettings('GET', '/api/ai/settings'); },
   'settings-close': () => history.back(),
+  sub: ({ sub: kind, provider }) => loadSettings('POST', '/api/ai/settings', { [`${kind}_subscriptions`]: { [provider]: !linkOf(kind, provider)?.enabled } }),
   recheck: () => loadSettings('POST', '/api/ai/connections/refresh'),
   signout: () => act('signout', async () => { await api('POST', '/api/auth/logout'); signedOut(); }),
   style: (d) => tryOn({ mode: 'preset', style_key: d.key }, styles.find((s) => s.key === d.key).name),

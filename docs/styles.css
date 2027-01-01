@@ -50,7 +50,7 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-h1, h2, h3, p, ul, dl, dd, pre {
+h1, h2, h3, p, ul, dl, dd, pre, figure {
   margin: 0;
 }
 
@@ -694,6 +694,33 @@ code {
 .i-copper { fill: #b4582c; }
 .i-honey { fill: #d9a55c; }
 .i-espresso { fill: #33221a; stroke: #8a6f5c; }
+
+/* Screenshots */
+
+.shot {
+  margin-top: 28px;
+}
+
+.shot-tall {
+  max-width: 560px;
+}
+
+.shot img {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+}
+
+.shot figcaption {
+  margin-top: 10px;
+  color: var(--mute);
+  font-size: .8125rem;
+}
+
+.shot figcaption a {
+  display: inline-block;
+  padding: 8px 0;
+}
 
 /* Pricing */
 

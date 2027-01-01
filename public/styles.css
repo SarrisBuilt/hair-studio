@@ -18,6 +18,8 @@
   --accent-on:oklch(0.145 0.006 285);
   --ok:oklch(0.844 0.135 144.5);
   --warn:oklch(0.82 0.15 85);
+  --warn-lo:oklch(0.82 0.15 85 / 0.13);
+  --warn-line:oklch(0.82 0.15 85 / 0.35);
   --red:oklch(0.72 0.18 25);
   --red-lo:oklch(0.72 0.18 25 / 0.13);
   --red-line:oklch(0.72 0.18 25 / 0.35);
@@ -35,6 +37,8 @@
   --scrim:oklch(0.145 0.006 285 / 0.78);
   --scrim-heavy:oklch(0.145 0.006 285 / 0.92);
   --shimmer:oklch(0.844 0.135 144.5 / 0.26);
+  --sans:Inter,"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
   --nav:66px;
   --safe:env(safe-area-inset-bottom,0px);
 }
@@ -57,6 +61,8 @@
   --accent-on:oklch(1 0 0);
   --ok:oklch(0.50 0.15 144.5);
   --warn:oklch(0.44 0.13 70);
+  --warn-lo:oklch(0.54 0.14 70 / 0.11);
+  --warn-line:oklch(0.54 0.14 70 / 0.32);
   --red:oklch(0.53 0.20 27);
   --red-lo:oklch(0.53 0.20 27 / 0.10);
   --red-line:oklch(0.53 0.20 27 / 0.32);
@@ -78,7 +84,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 html{background:var(--bg)}
-body{position:relative;isolation:isolate;margin:0;color:var(--ink);background:var(--bg);font:16px/1.45 Roboto,system-ui,-apple-system,"Segoe UI",sans-serif;overscroll-behavior-y:contain;-webkit-text-size-adjust:100%}
+body{position:relative;isolation:isolate;margin:0;color:var(--ink);background:var(--bg);font:16px/1.45 var(--sans);-webkit-font-smoothing:antialiased;overscroll-behavior-y:contain;-webkit-text-size-adjust:100%}
 body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(60rem 42rem at 0% 0%,var(--wash-a),transparent 70%),radial-gradient(60rem 46rem at 100% 100%,var(--wash-b),transparent 70%)}
 body.locked{overflow:hidden}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -133,7 +139,7 @@ h2{font-size:18px;line-height:1.25;font-weight:700;letter-spacing:-.01em}
 textarea{resize:vertical;display:block}
 .field select{text-overflow:ellipsis}
 .field select:disabled{opacity:.6}
-.pair-fields{display:flex;flex-wrap:wrap;gap:0 12px}.pair-fields .field{flex:3 1 180px;min-width:0}.pair-fields .field+.field{flex:1 1 110px}
+.pair-fields{display:flex;flex-wrap:wrap;gap:0 12px}.pair-fields .field{flex:2 1 180px;min-width:0}.pair-fields .field+.field{flex:1 1 110px}
 #textAi .field,#imageModelRow,#imageProviderRow{margin:12px 0 0}#textAi>.field:first-child,#textProviderRow[hidden]+.pair-fields .field:first-child{margin-top:0}
 ::placeholder{color:var(--mute-2);opacity:1}
 #customForm h2{margin-bottom:10px}
@@ -151,12 +157,18 @@ textarea{resize:vertical;display:block}
 .pick.wild{border-color:var(--red-line)}.pick.wild em{color:var(--red)}
 .pick .go{color:var(--ink);font-weight:600;margin-top:3px}
 
-.toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;border-bottom:1px solid var(--line)}
+.toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;padding:8px 0;border-bottom:1px solid var(--line)}
 .toggle b{display:block;font-weight:600;font-size:15px}.toggle small{color:var(--mute);font-size:13px}
-/* The thin rings keep the track and the white knob visible on light, where both are pale. */
-.toggle input{appearance:none;flex:none;width:50px;height:30px;margin:0;border-radius:99px;background:var(--line-strong);box-shadow:inset 0 0 0 1px var(--field-line);position:relative;transition:background .15s}
-.toggle input::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px var(--field-line);transition:transform .15s}
-.toggle input:checked{background:var(--accent);box-shadow:none}.toggle input:checked::after{transform:translateX(20px);background:var(--accent-on);box-shadow:none}
+/* One switch for the whole app: a checkbox inside .toggle, or a button with aria-checked. */
+.toggle input,.switch{appearance:none;flex:none;position:relative;width:44px;height:24px;margin:0;padding:0;border:1px solid var(--field-line);border-radius:99px;background:var(--bg-3);transition:background .15s,border-color .15s}
+.toggle input::after,.switch::after{content:"";position:absolute;left:2px;top:2px;width:18px;height:18px;border-radius:50%;background:var(--mute);transition:transform .15s,background .15s}
+.toggle input:checked,.switch[aria-checked=true]{border-color:var(--accent);background:var(--accent)}
+.toggle input:checked::after,.switch[aria-checked=true]::after{transform:translateX(20px);background:var(--accent-on)}
+.switch::before{content:"";position:absolute;inset:-11px -8px} /* easier to hit with a thumb */
+.switch:disabled{opacity:.5;cursor:not-allowed}
+.tag{display:inline-flex;align-items:center;flex:none;padding:2px 8px;border:1px solid var(--line);border-radius:99px;background:var(--raise);color:var(--mute-2);font-size:12px;font-weight:500;line-height:1.35;white-space:nowrap}
+.tag.good{border-color:var(--accent-line);background:var(--accent-lo);color:var(--accent)}
+.tag.warn{border-color:var(--warn-line);background:var(--warn-lo);color:var(--warn)}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px;padding:4px;margin-top:12px;border-radius:12px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--line)}
 .seg button{border:0;border-radius:9px;background:none;color:var(--mute);min-height:44px;padding:4px;font-size:13px;font-weight:600;line-height:1.15}
 .seg [aria-checked=true],.seg [aria-pressed=true]{background:var(--accent-lo);color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--accent)}
@@ -223,7 +235,7 @@ textarea{resize:vertical;display:block}
 .note .btn{margin-top:10px}
 .note.bad{border-color:var(--red-line)}
 .setup{margin:0 0 14px;border-color:var(--accent-line)}.setup b{display:block;font-size:16px;margin-bottom:2px}.setup a{color:var(--accent)}.setup ul{margin:8px 0;padding-left:18px;display:grid;gap:6px}.setup li b{display:inline;font-size:inherit}
-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.93em;color:var(--accent)}
+code{padding:1px 5px;border-radius:5px;background:var(--bg-3);font-family:var(--mono);font-size:.88em;color:var(--ink);overflow-wrap:anywhere}
 .login{z-index:15;animation:none;display:grid;place-items:center;padding:16px}.login .panel{width:100%;max-width:400px}.login h2{margin-bottom:14px}.login .err{margin:0 0 12px}
 
 .sheet.card{color-scheme:light;background:#fff;color:#111}
@@ -240,7 +252,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.93em;color:var
 .swatch-item span{display:block;font-size:14px;font-weight:700;color:#444}
 .swatch-dot{flex:none;width:60px;height:60px}.swatch-dot circle{stroke:#767676;stroke-width:.8}
 .swatch-code{display:block;font-size:18px;line-height:1.3}
-.swatch-hex{font:600 16px/1.5 ui-monospace,Menlo,Consolas,monospace;color:#111;user-select:all;-webkit-user-select:all}
+.swatch-hex{padding:0;background:none;font:600 16px/1.5 var(--mono);color:#111;user-select:all;-webkit-user-select:all}
 .card label.say textarea{font-size:22px;font-weight:600}
 .card .btn{background:#111;border-color:#111;color:#fff;margin-top:20px}
 .card .err{color:#c13c36}.card :focus-visible{outline-color:#111}
@@ -248,12 +260,22 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.93em;color:var
 dialog{width:min(400px,calc(100vw - 32px));padding:20px;border:1px solid var(--line);border-radius:20px;background:var(--panel);color:var(--ink);box-shadow:var(--shadow-md)}
 dialog::backdrop{background:rgba(0,0,0,.65)}
 dialog p{color:var(--mute);margin-top:8px;font-size:15px}
-.settings{width:min(560px,calc(100vw - 20px));max-height:calc(100dvh - 32px);padding:0 18px 18px;overscroll-behavior:contain}
-.settings .bar{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;margin:0 -18px;padding:6px 6px 6px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
-.settings section{margin-top:20px}.settings h3{font-size:16px;line-height:1.3}.settings .head{margin-bottom:0}.settings .head .btn{flex:none}
-.settings .toggle{padding:8px 0}.settings .toggle small{display:block;line-height:1.35}.settings #settingsNote{min-height:21px}.settings .field{margin:12px 0 0}
-.status-row{display:grid;gap:1px;padding:10px 0}dialog .status-row b{color:var(--ink);font-weight:600}.status-row small{font-size:13px}
-.toggle:has(input:disabled){cursor:not-allowed}.toggle input:disabled{opacity:.45}
+.settings{width:min(600px,calc(100vw - 20px));max-height:calc(100dvh - 32px);padding:0 18px 20px;overscroll-behavior:contain;scroll-padding:92px 0 20px}
+.settings .bar{position:sticky;top:0;z-index:1;margin:0 -18px;padding:4px 6px 8px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
+.settings .line{display:flex;align-items:center;gap:10px}.settings .bar .icon{margin-left:auto}
+.settings section{margin-top:18px}.settings section+section{margin-top:24px;padding-top:20px;border-top:1px solid var(--line)}
+.settings h3{font-size:17px;line-height:1.3;font-weight:600;letter-spacing:-.01em}
+.settings h4{margin:18px 0 8px;font-size:15px;line-height:1.3;font-weight:600;letter-spacing:-.01em}.settings .line h4{flex:1;margin:0}.settings section>.line:not(:first-child){margin:16px 0 8px}
+.settings .hint{margin-top:8px;font-size:13px}.settings #settingsNote{min-height:19px;margin:0}.settings .hint.problem{color:var(--warn)}
+.settings .btn.small{min-height:38px;padding:0 12px;border-radius:10px;font-size:13px}
+#recheck svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}#recheck[aria-busy=true]{color:var(--mute);cursor:progress}#recheck[aria-busy=true] svg{animation:spin .9s linear infinite}
+.settings:has(#recheck[aria-busy=true]) .switch{cursor:progress}
+.rows{margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:12px;background:var(--raise);box-shadow:var(--hi)}
+.rows li{padding:11px 14px}.rows li+li{border-top:1px solid var(--line)}
+.rows .name{display:flex;flex:1;flex-wrap:wrap;align-items:center;gap:4px 10px;min-width:0;font-size:15px}.rows b{font-weight:500}
+.rows small{display:block;margin-top:4px;color:var(--mute-2);font-size:13px;line-height:1.45;overflow-wrap:anywhere}.rows small:empty{display:none}
+.rows .state{width:26px;color:var(--mute-2);font-size:13px;font-weight:500;text-align:right}
+.settings .hint+.rows{margin-top:12px}.settings .field{margin:12px 0 0}.settings .field.lead{margin-top:18px}.settings .field>span:not(.sr){font-size:13px;font-weight:500}.settings .pair-fields .field{flex:2 1 150px}.settings .pair-fields .field+.field{flex:1 1 90px}
 dialog .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
 .toasts{position:fixed;z-index:20;left:12px;right:12px;top:calc(62px + env(safe-area-inset-top,0px));display:grid;gap:8px;justify-items:center;pointer-events:none}
 .toast{max-width:480px;padding:12px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:600;box-shadow:var(--shadow-md);animation:up .18s ease-out}
@@ -283,9 +305,10 @@ dialog .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
   .tabs [aria-current=page]:not(:focus-visible){outline:2px solid Highlight;outline-offset:-2px}
   /* Selected and switched-on states need system colors, since tints and rings are stripped here too. */
   .seg [aria-checked=true],.seg [aria-pressed=true],.pills [aria-pressed=true]{border:2px solid Highlight;background:Highlight;color:HighlightText}
-  .toggle input{border:2px solid ButtonText}
-  .toggle input::after{left:1px;top:1px;background:ButtonText}
-  .toggle input:checked{border-color:Highlight;background:Highlight}
-  .toggle input:checked::after{background:HighlightText}
+  .toggle input,.switch{border:2px solid ButtonText}
+  .toggle input::after,.switch::after{left:1px;top:1px;background:ButtonText}
+  .toggle input:checked,.switch[aria-checked=true]{forced-color-adjust:none;border-color:Highlight;background:Highlight}
+  .toggle input:checked::after,.switch[aria-checked=true]::after{background:HighlightText}
+  .switch:disabled{border-color:GrayText;opacity:1}.switch:disabled::after{background:GrayText}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:3s!important;transition:none!important}.sheet,.toast{animation:none!important}}

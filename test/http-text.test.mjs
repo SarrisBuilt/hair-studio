@@ -65,7 +65,7 @@ test('a server of your own: auto asks once more without the shape, only when the
 });
 test('refusals and broken answers are plain failures, on the provider that was asked and no other', async (t) => {
   for (const [provider, answer, code, status, words] of [
-    ['openai', () => errorAnswer(401, 'bad key key-openai-2'), 'bad_key', 'released', /OpenAI refused the API key/], ['anthropic', () => errorAnswer(404, 'x'), 'bad_model', 'released', /claude-sonnet-4-6/], ['openai', () => errorAnswer(429, 'slow'), 'rate_limit', 'released', /Wait a minute/],
+    ['openai', () => errorAnswer(401, 'bad key key-openai-2'), 'bad_key', 'released', /OpenAI API refused the API key/], ['anthropic', () => errorAnswer(404, 'x'), 'bad_model', 'released', /claude-sonnet-4-6/], ['openai', () => errorAnswer(429, 'slow'), 'rate_limit', 'released', /Wait a minute/],
     ['openai', () => errorAnswer(500, 'key-openai-2 oops'), 'provider', 'reserved', /HTTP 500/], ['openai', () => new Response('<html>'), 'provider', 'reserved', /could not read/], ['openai', () => chat('', { message: { refusal: 'no' } }), 'no_answer', 'settled', /declined/], ['openai', () => chat('{', { finish_reason: 'length' }), 'too_long', 'settled', /ran out of room/], ['anthropic', () => claude('', { content: [] }), 'no_answer', 'settled', /did not answer/],
     ['anthropic', () => { throw Object.assign(new Error('x'), { cause: { code: 'ECONNREFUSED' } }); }, 'network', 'released', /Could not reach/], ['anthropic', () => { throw new Error('cut off key-anthropic-3'); }, 'network', 'reserved', /Could not reach/], ['openai', () => new Response('x'.repeat(3 * 1024 * 1024)), 'too_large', 'reserved', /too large/],
   ]) {

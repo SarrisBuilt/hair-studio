@@ -16,11 +16,11 @@ const TO_XHIGH = levels('low medium high xhigh'), TO_MAX = levels('low medium hi
 const CUSTOM = { gemini: levels(''), openai: levels(''), 'openai-compatible': TO_XHIGH, anthropic: levels(''), claude: levels(''), codex: levels(''), agy: NONE };
 /** detect: the setting that says there is one. models: the ones on offer without any setting, the first one is the default. */
 const HTTP = {
-  gemini: { label: 'Google Gemini', detect: 'GEMINI_API_KEY', models: { 'gemini-3.5-flash-lite': levels('minimal low medium high'), 'gemini-3.8-flash': levels('low medium high') } },
-  openai: { label: 'OpenAI', detect: 'OPENAI_API_KEY', models: { 'gpt-6-luna': TO_XHIGH, 'gpt-6.1-terra': TO_XHIGH, 'gpt-6.2-sol': TO_XHIGH } },
-  anthropic: { label: 'Anthropic', detect: 'ANTHROPIC_API_KEY', models: { 'claude-sonnet-4-6': levels('low medium high max'), 'claude-haiku-4-5': NONE, 'claude-sonnet-5-5': TO_MAX, 'claude-opus-5-5': TO_MAX, 'claude-sonnet-5-6': TO_MAX, 'claude-opus-5-6': TO_MAX } },
+  gemini: { label: 'Gemini API',detect: 'GEMINI_API_KEY', models: { 'gemini-3.5-flash-lite': levels('minimal low medium high'), 'gemini-3.8-flash': levels('low medium high') } },
+  openai: { label: 'OpenAI API',detect: 'OPENAI_API_KEY', models: { 'gpt-6-luna': TO_XHIGH, 'gpt-6.1-terra': TO_XHIGH, 'gpt-6.2-sol': TO_XHIGH } },
+  anthropic: { label: 'Anthropic API',detect: 'ANTHROPIC_API_KEY', models: { 'claude-sonnet-4-6': levels('low medium high max'), 'claude-haiku-4-5': NONE, 'claude-sonnet-5-5': TO_MAX, 'claude-opus-5-5': TO_MAX, 'claude-sonnet-5-6': TO_MAX, 'claude-opus-5-6': TO_MAX } },
   // No default model: only the person running the server knows what it serves.
-  'openai-compatible': { label: 'OpenAI-compatible server', detect: 'AI_BASE_URL', models: {} },
+  'openai-compatible': { label: 'OpenAI-compatible / local server',detect: 'AI_BASE_URL', models: {} },
 };
 /** Programs on this machine, signed in to a subscription. What agy offers is asked of agy itself (probe.mjs), with the level in the name. */
 const CLI = {
@@ -34,7 +34,7 @@ const KNOWN = { claude: Object.fromEntries(Object.entries(HTTP.anthropic.models)
 const FAMILY = { agy: /^gemini/i, claude: /claude|^(?:opus|sonnet|haiku)\b/i, codex: /^(?:gpt|codex|o\d)/i };
 const suits = (provider, model) => isName(model) && !ORCHESTRATOR.test(model) && (FAMILY[provider].test(model) || (provider !== 'agy' && !Object.values(FAMILY).some((f) => f.test(model))));
 const TABLE = { ...HTTP, ...CLI };
-export const TEXT_CLIS = Object.keys(CLI);
+export const TEXT_CLIS = Object.keys(CLI), labelOf = (provider) => TABLE[provider].label;
 /** Google's picture models. Nothing else may be offered for the pictures: a text model would be paid for and draw nothing. */
 const IMAGE_MODELS = ['gemini-3.1-flash-image', 'gemini-3-pro-image'], DRAWS = /(?:^|[-/])image(?:-|$)|nano-?banana/i;
 const ALIASES = { compatible: 'openai-compatible', local: 'openai-compatible', antigravity: 'agy', 'claude-cli': 'claude', 'codex-cli': 'codex' };
@@ -85,9 +85,9 @@ function offer(provider, named, own, where, custom = CUSTOM[provider]) {
 }
 
 /**
- * { text, image, geminiKey, secrets }. A layer is { state: 'ready' | 'disabled' | 'invalid', error, start, wants, sources }. state is what .env alone makes of it.
+ * { text, image, secrets }. A layer is { state: 'ready' | 'disabled' | 'invalid', error, start, wants, sources, apis }. state is what .env alone makes of it.
  * start: { mode, provider }, the source used until one is picked, or null. wants: the mode .env insists on, or ''. A source: { mode, provider, label, billing, optIn, model, effort, models, ... };
- * one with an `error` is a CLI that cannot be switched on until its settings are put right.
+ * one with an `error` is a CLI that cannot be switched on until its settings are put right. apis: every API the layer could use, set up or not (see withApis).
  */
 export function readAi(env = process.env) {
   const val = (k) => (env[k] ?? '').trim(), flag = (k) => /^(1|true|yes|on)$/i.test(val(k));
@@ -198,6 +198,20 @@ export function readAi(env = process.env) {
     return ready(sources, readMode(val('IMAGE_MODE'), 'IMAGE_MODE'), asked === 'agy' || sources[0].mode !== 'api' ? 'subscription' : 'api', 'IMAGE_MODE', NO_IMAGE);
   }
 
-  // Every configured key, also those of providers not in use, so that none can end up in a message or the log.
-  return { text: layer(readText), image: layer(readImage), geminiKey: !!val('GEMINI_API_KEY'), secrets: KEY_SETTINGS.map(val).filter(Boolean) };
+  /**
+   * Adds what Settings says about each API: { provider, label, status, hint }, also when the layer is invalid. status: 'configured' (can be picked), 'excluded'
+   * (set in .env, and left out by something else in it) or 'not_set'. Only names of settings, never what is in them. leftOut: what to do about an excluded one.
+   */
+  const withApis = (l, providers, leftOut) => ({ ...l, apis: providers.map((provider) => {
+    const { label, detect } = HTTP[provider], status = !val(detect) ? 'not_set' : l.sources.some((s) => s.provider === provider) ? 'configured' : 'excluded';
+    const hint = status === 'configured' ? `${detect} is set in .env` : status === 'not_set' ? `Set ${detect}${provider === 'openai-compatible' ? ' and AI_MODEL' : ''} in .env`
+      : `${detect} is set in .env, but ${l.state === 'invalid' ? 'not used until the problem there is fixed' : leftOut(provider)}.`;
+    return { provider, label, status, hint };
+  }) });
+  const named = (...keys) => keys.map((k) => [`TEXT_${k}`, `AI_${k}`].find(val)).filter(Boolean).join(' and ');
+  return {
+    text: withApis(layer(readText), ['anthropic', 'openai', 'gemini', 'openai-compatible'], (p) => `left out by ${named('PROVIDER', 'API_PROVIDERS') || named('MODE')}. Add ${p} to TEXT_API_PROVIDERS to offer it`),
+    image: withApis(layer(readImage), ['gemini'], () => 'left out by IMAGE_PROVIDER. Set AGY_IMAGE_ENABLED=1 to offer both'),
+    secrets: KEY_SETTINGS.map(val).filter(Boolean), // every configured key, also those of providers not in use, so that none can end up in a message or the log
+  };
 }

@@ -106,32 +106,40 @@
 <div class="sheet card" id="barber" role="dialog" aria-modal="true" aria-label="Notes for the salon or barber" hidden></div>
 <dialog id="ask"></dialog>
 <dialog class="settings" id="settings" aria-labelledby="settingsTitle">
-  <div class="bar"><h2 id="settingsTitle">Settings</h2><button type="button" class="icon" data-act="settings-close" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-  <p class="hint" id="settingsNote" role="status"></p>
-  <section aria-labelledby="subsText">
-    <div class="head"><h3 id="subsText">Connected subscriptions: text and analysis</h3><button type="button" class="btn small" id="recheck" data-act="recheck">Refresh</button></div>
-    <p class="hint">Command-line tools signed in on the server. Each one is off until you turn it on.</p>
-    <label class="toggle"><span><b>Antigravity CLI</b><small id="why-text-agy">Not checked yet</small></span><input type="checkbox" id="sub-text-agy" data-sub="text" data-provider="agy" role="switch" disabled></label>
-    <label class="toggle"><span><b>Claude CLI</b><small id="why-text-claude">Not checked yet</small></span><input type="checkbox" id="sub-text-claude" data-sub="text" data-provider="claude" role="switch" disabled></label>
-    <label class="toggle"><span><b>Codex CLI</b><small id="why-text-codex">Not checked yet</small></span><input type="checkbox" id="sub-text-codex" data-sub="text" data-provider="codex" role="switch" disabled></label>
-  </section>
-  <section aria-labelledby="subsImage">
-    <h3 id="subsImage">Connected subscription: Nano Banana images</h3>
-    <label class="toggle"><span><b>Antigravity CLI</b><small id="why-image-agy">Not checked yet</small></span><input type="checkbox" id="sub-image-agy" data-sub="image" data-provider="agy" role="switch" disabled></label>
-    <p class="status-row"><b>Gemini API key</b><small id="keyStatus"></small></p>
-  </section>
-  <section aria-labelledby="defaultText">
-    <h3 id="defaultText">Default for analysis and notes</h3>
-    <label class="field"><span>Provider</span><select id="s-textProvider" data-kind="text" data-choose="provider" aria-describedby="s-textHint"></select></label>
-    <div class="pair-fields"><label class="field"><span>Model</span><select id="s-textModel" data-kind="text" data-choose="model"></select></label>
-      <label class="field" id="s-textEffortRow" hidden><span>Effort</span><select id="s-textEffort" data-kind="text" data-choose="effort"></select></label></div>
+  <div class="bar">
+    <div class="line"><h2 id="settingsTitle">AI provider</h2><span class="tag" id="tag-all"></span><button type="button" class="icon" data-act="settings-close" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <p class="hint" id="settingsNote" role="status"></p>
+  </div>
+  <section aria-labelledby="scopeText">
+    <div class="line"><h3 id="scopeText">Analysis &amp; notes</h3><span class="tag" id="tag-text"></span></div>
+    <p class="hint problem" id="problem-text" role="alert" hidden></p>
+    <div class="line"><h4 id="subsText">Connected subscription CLIs</h4>
+      <button type="button" class="btn small" id="recheck" data-act="recheck" aria-busy="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4L3 9.5M3 4v5.5h5.5M4 13a8 8 0 0 0 14.3 4L21 14.5M21 20v-5.5h-5.5"/></svg><span id="recheckText">Refresh</span></button></div>
+    <ul class="rows" role="list" aria-labelledby="subsText">
+      <li><div class="line"><span class="name"><b>Antigravity CLI</b><span class="tag" id="tag-text-agy"></span></span><span class="state" id="on-text-agy" aria-hidden="true">Off</span><button type="button" class="switch" id="sub-text-agy" data-act="sub" data-sub="text" data-provider="agy" role="switch" aria-checked="false" aria-label="Use Antigravity CLI for analysis and notes" aria-describedby="tag-text-agy why-text-agy" disabled></button></div><small id="why-text-agy"></small></li>
+      <li><div class="line"><span class="name"><b>Claude CLI</b><span class="tag" id="tag-text-claude"></span></span><span class="state" id="on-text-claude" aria-hidden="true">Off</span><button type="button" class="switch" id="sub-text-claude" data-act="sub" data-sub="text" data-provider="claude" role="switch" aria-checked="false" aria-label="Use Claude CLI for analysis and notes" aria-describedby="tag-text-claude why-text-claude" disabled></button></div><small id="why-text-claude"></small></li>
+      <li><div class="line"><span class="name"><b>Codex CLI</b><span class="tag" id="tag-text-codex"></span></span><span class="state" id="on-text-codex" aria-hidden="true">Off</span><button type="button" class="switch" id="sub-text-codex" data-act="sub" data-sub="text" data-provider="codex" role="switch" aria-checked="false" aria-label="Use Codex CLI for analysis and notes" aria-describedby="tag-text-codex why-text-codex" disabled></button></div><small id="why-text-codex"></small></li>
+    </ul>
+    <p class="hint">Off until you turn one on. A subscription never falls back to an API key, and how much of it is used is not tracked here.</p>
+    <h4 id="apisText">API keys &amp; local servers</h4>
+    <ul class="rows" id="apis-text" role="list" aria-labelledby="apisText"></ul>
+    <p class="hint">These come from <code>.env</code>, which is read when Hair Studio starts. Their connection is not tested here.</p>
+    <label class="field lead"><span>Active provider</span><select id="s-textProvider" data-kind="text" data-choose="provider" aria-describedby="s-textHint"></select></label>
     <p class="hint" id="s-textHint"></p>
+    <div class="pair-fields" id="s-textModelRow"><label class="field"><span>Model</span><select id="s-textModel" data-kind="text" data-choose="model"></select></label>
+      <label class="field" id="s-textEffortRow" hidden><span>Effort</span><select id="s-textEffort" data-kind="text" data-choose="effort"></select></label></div>
   </section>
-  <section aria-labelledby="defaultImage">
-    <h3 id="defaultImage">Default for images</h3>
-    <label class="field"><span>Source</span><select id="s-imageProvider" data-kind="image" data-choose="provider" aria-describedby="s-imageHint"></select></label>
-    <label class="field" id="s-imageModelRow"><span>Model</span><select id="s-imageModel" data-kind="image" data-choose="model"></select></label>
+  <section aria-labelledby="scopeImage">
+    <div class="line"><h3 id="scopeImage">Nano Banana images</h3><span class="tag" id="tag-image"></span></div>
+    <p class="hint">Image generation requires Gemini Nano Banana; other providers are text-only.</p>
+    <p class="hint problem" id="problem-image" role="alert" hidden></p>
+    <ul class="rows" role="list" aria-labelledby="scopeImage">
+      <li><div class="line"><span class="name"><b>Antigravity CLI</b><span class="tag" id="tag-image-agy"></span></span><span class="state" id="on-image-agy" aria-hidden="true">Off</span><button type="button" class="switch" id="sub-image-agy" data-act="sub" data-sub="image" data-provider="agy" role="switch" aria-checked="false" aria-label="Use Antigravity CLI for images" aria-describedby="tag-image-agy why-image-agy" disabled></button></div><small id="why-image-agy"></small></li>
+      <li id="apis-image"></li>
+    </ul>
+    <label class="field lead"><span>Active image source</span><select id="s-imageProvider" data-kind="image" data-choose="provider" aria-describedby="s-imageHint"></select></label>
     <p class="hint" id="s-imageHint"></p>
+    <label class="field" id="s-imageModelRow"><span>Model</span><select id="s-imageModel" data-kind="image" data-choose="model"></select></label>
   </section>
 </dialog>
 <div class="sheet login" id="login" role="dialog" aria-modal="true" aria-labelledby="loginTitle" hidden>

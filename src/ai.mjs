@@ -1,6 +1,6 @@
 // Every AI job goes through here. A job is given a route { mode, provider, base_url, model, effort } when it is asked for, and runs
 // on that route or not at all: whatever goes wrong, it is never sent to another provider, and never from a subscription to a key.
-import { ORCHESTRATOR, TEXT_CLIS, capability, isHeavy, sentEffort } from './ai-config.mjs';
+import { ORCHESTRATOR, TEXT_CLIS, capability, isHeavy, labelOf, sentEffort } from './ai-config.mjs';
 import { AppError, redact } from './errors.mjs';
 import { createAgy } from './agy.mjs';
 import { CLI_TIMEOUT_MS, CliError } from './cli-exec.mjs';
@@ -69,6 +69,9 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
     const model = listed.includes(s.model) ? s.model : models[0].id; return { ...s, models, model, ...(s.standardModel && { standardModel: model, proModel: model }) };
   }
   const sourcesOn = (kind) => config[kind].sources.filter((s) => isOn(kind, s)).map(live);
+  /** Every CLI of a kind, always all of them: a mistake in .env leaves none in the sources, and one that was turned on must still be there to turn off. */
+  const clis = (kind) => (kind === 'text' ? TEXT_CLIS : ['agy']).map((provider) => config[kind].sources.find((s) => s.provider === provider)
+    ?? { mode: 'subscription', provider, label: labelOf(provider), optIn: false, error: 'Cannot be used until the problem in .env is fixed.' });
   /** Why a source that is on cannot run now, or null. */
   const blocked = (s) => (s.mode === 'api' ? null : s.error ?? probes.last(s.provider)?.message ?? null);
   /** The pick kept in the settings, or null. A row that cannot be read is as good as none. */
@@ -149,24 +152,30 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
     const cap = s.models.find((m) => m.id === (current.model || (current.quality === 'pro' ? s.proModel : s.standardModel)));
     return cap && hasLevel(cap, current.effort ?? cap.defaultEffort) ? null : `${s.label} does not offer the model or effort picked for this any more, so this is paused. Pick another one to go on.`;
   }
+  /** Every provider there is for a kind, for the menu: { mode, provider, label, why }. why: what keeps it from being picked now, in a few words, or null. */
+  function options(kind, usable) {
+    const { apis, state } = config[kind], broken = '.env needs a fix', out = { not_set: 'not set in .env', excluded: state === 'invalid' ? broken : 'excluded by .env' };
+    return [...clis(kind).map((s) => ({ ...s, why: s.error ? broken : probes.last(s.provider)?.connected === false ? 'not connected' : 'off' })), ...apis.map((a) => ({ ...a, mode: 'api', why: out[a.status] }))]
+      .map(({ mode, provider, label, why }) => ({ mode, provider, label, why: usable.some((s) => same(s, { mode, provider })) ? null : why }));
+  }
   function show(kind) {
     const { state, error } = config[kind], on = state === 'invalid' ? [] : sourcesOn(kind), usable = on.filter((s) => !blocked(s)), current = chosen(kind), why = state === 'invalid' ? error : paused(kind, on, current), saved = savedPick(kind);
     const seen = ({ mode, provider, label, billing, model, effort, models, standardModel, proModel }) => ({ mode, provider, label, billing, model, effort, models,
       ...(kind === 'image' && { standardModel, proModel, usd: billing === 'api' ? Object.fromEntries(models.map((m) => [m.id, imageUsd(m.id)])) : null }) });
     // picked: somebody made this pick, here or on another phone. Otherwise it is only what .env starts with.
     return { state: state === 'invalid' ? state : why === null ? 'ready' : on.length || current ? 'unavailable' : 'disabled', error: why, current, picked: saved !== null && !saved.env, sources: usable.map(seen),
-      enabled_sources: on.map(({ mode, provider }) => ({ mode, provider })), // also those that cannot run right now
+      options: options(kind, usable), enabled_sources: on.map(({ mode, provider }) => ({ mode, provider })), // also those that cannot run right now
       checking: usable.some((s) => s.mode === 'subscription' && !probes.last(s.provider)) };
   }
   const status = () => ({ text: show('text'), image: show('image') });
   function connections(kind) {
-    return config[kind].sources.filter((s) => s.mode === 'subscription').map((s) => {
+    return clis(kind).map((s) => {
       const last = probes.last(s.provider);
       return { provider: s.provider, label: s.label, enabled: isOn(kind, s), connected: !s.error && last?.connected === true, message: blocked(s), checked_at: last?.at ?? null };
     });
   }
   const settings = () => ({ ai: status(), connections: { text: connections('text'), image: connections('image') },
-    gemini_api_key: config.image.sources.some((s) => s.mode === 'api') ? 'on' : config.geminiKey ? 'unused' : 'none' });
+    api_providers: { text: config.text.apis, image: config.image.apis } });
 
   /** What to keep for a pick from Settings or from the page. For pictures, model "" stands for Standard or Pro, whatever those are at the time. */
   function toKeep(kind, b) {
@@ -183,10 +192,10 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
     const switches = KINDS.flatMap((kind) => {
       const asked = b[`${kind}_subscriptions`]; if (asked === undefined) return [];
       if (!isObject(asked)) throw no('Those settings could not be read.');
-      if (config[kind].state === 'invalid') throw new AppError(503, config[kind].error, 'not_configured');
       return Object.entries(asked).map(([provider, on]) => {
-        const source = config[kind].sources.find((s) => s.mode === 'subscription' && s.provider === provider);
+        const source = clis(kind).find((s) => s.provider === provider);
         if (!source || typeof on !== 'boolean') throw no('That is not a subscription this app can turn on or off here.');
+        if (on && config[kind].state === 'invalid') throw new AppError(503, config[kind].error, 'not_configured');
         return { kind, source, on };
       });
     });

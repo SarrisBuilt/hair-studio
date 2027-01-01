@@ -196,6 +196,10 @@
           <p>Turn any render into structured notes: guard numbers or salon lengths, layering, styling product, daily routine, and a short script you can read out at the chair.</p>
         </article>
       </div>
+      <figure class="shot">
+        <img src="./images/ui-strip.jpg" width="2560" height="1440" loading="lazy" alt="Three Hair Studio phone screens. First, the Try On page with men's and women's catalogs, hairline and beard options, Standard and Pro quality, and AI picks. Second, a Textured French Crop with a before and after slider and one-tap changes. Third, the barber card with a script to read at the chair.">
+        <figcaption>Hair Studio's mobile interface, with synthetic portraits. <a href="./images/ui-strip.jpg">Open full size</a></figcaption>
+      </figure>
       <p class="footnote">Version 1 generates still pictures only. Video is out of scope for v1.</p>
     </div>
   </section>
@@ -220,8 +224,14 @@
               <tr role="row"><th role="rowheader" scope="row">Face analysis or barber card</th><td role="cell" class="unit">gemini-3.5-flash-lite</td><td role="cell" class="cost">&lt; $0.01</td></tr>
             </tbody>
           </table>
-          <p class="footnote">The analysis and the barber card also run on OpenAI, Anthropic, any OpenAI-compatible server, or the Antigravity, Claude and Codex CLIs. Set up several and pick the provider, model and effort in the app. Pictures need Google's Nano Banana models.</p>
           <p class="footnote">A cut with a side view is two pictures. Tweaks render new pictures in the same quality tier.</p>
+          <p class="footnote">You choose who does the work in Settings, in two independent parts. <strong>Analysis &amp; notes</strong> runs on any of seven providers, with a model and, where the model has one, an effort level. <strong>Nano Banana images</strong> run on the Antigravity CLI or the Gemini API, because only Google offers those models.</p>
+          <p class="footnote">The three subscription CLIs (Antigravity CLI, Claude CLI and Codex CLI) each have an on/off switch, off until you turn it on. The four API and local server options (Anthropic, OpenAI, Gemini and OpenAI-compatible) are always listed too. One that is not set, or that <code>.env</code> leaves out, is greyed out in the menu, with a note on what to change. A subscription never falls back to an API key.</p>
+          <p class="footnote">Subscription CLIs need Hair Studio on local Node, not Docker. That runs natively on <strong>Windows (no WSL required), macOS, and Linux</strong>.</p>
+          <figure class="shot shot-tall">
+            <img src="./images/settings-ui.png" width="1280" height="2950" loading="lazy" alt="The AI provider settings in Hair Studio. Under Analysis and notes, the Antigravity, Claude and Codex CLIs are all connected, and only Claude is switched on. Anthropic API and Gemini API are configured, OpenAI API is excluded by a setting, and OpenAI-compatible / local server is not set, each with a note. Claude CLI is the active provider, with a model and an effort level. Under Nano Banana images, the Antigravity CLI is connected but off, and Gemini API is the active image source with its own model.">
+            <figcaption>The AI provider settings. <a href="./images/settings-ui.png">Open full size</a></figcaption>
+          </figure>
         </div>
         <aside class="cap" aria-labelledby="cap-title">
           <h3 id="cap-title">Built-in monthly safety cap</h3>
@@ -237,7 +247,7 @@
       <div class="quick-head">
         <p class="kicker">SELF-HOST IN TWO MINUTES</p>
         <h2 class="title" id="quickstart-title">ZERO NPM DEPENDENCIES. JUST NODE 24 OR DOCKER.</h2>
-        <p class="intro">Requires a Gemini API key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> with billing enabled (image models have no free tier), or the Antigravity CLI signed in to your Google plan.</p>
+        <p class="intro">Requires a Gemini API key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> with billing enabled (image models have no free tier), or the Antigravity CLI signed in to your Google plan. The Node setup runs natively on <strong>Windows (no WSL required), macOS, and Linux</strong>.</p>
       </div>
 
       <div class="terminal">
@@ -248,7 +258,7 @@
         </div>
 
         <div class="panel" role="tabpanel" id="panel-node" aria-labelledby="tab-node">
-          <p class="panel-label">No npm install step. Uses Node 24's built-in SQLite.</p>
+          <p class="panel-label">No npm install step. Uses Node 24's built-in SQLite. Runs natively on Windows (no WSL required), macOS, and Linux, subscription CLIs included. In the Windows Command Prompt, type <code>copy</code> instead of <code>cp</code>.</p>
           <div class="code">
             <div class="code-bar"><span>1. Clone and create .env</span><button type="button" class="copy"><span class="copy-text">Copy</span><span class="vh"> clone commands</span></button></div>
 <pre tabindex="0"><code>git clone https://github.com/SarrisBuilt/hair-studio.git
