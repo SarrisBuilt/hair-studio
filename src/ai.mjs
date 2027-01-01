@@ -1,6 +1,6 @@
 // Every AI job goes through here. A job is given a route { mode, provider, base_url, model, effort } when it is asked for, and runs
 // on that route or not at all: whatever goes wrong, it is never sent to another provider, and never from a subscription to a key.
-import { ORCHESTRATOR, TEXT_CLIS, capability, isHeavy, labelOf, sentEffort } from './ai-config.mjs';
+import { MAX_MODELS, ORCHESTRATOR, TEXT_APIS, TEXT_CLIS, badApiModelName, capability, isHeavy, labelOf, sentEffort, withAdded } from './ai-config.mjs';
 import { AppError, redact } from './errors.mjs';
 import { createAgy } from './agy.mjs';
 import { CLI_TIMEOUT_MS, CliError } from './cli-exec.mjs';
@@ -30,8 +30,8 @@ const MESSAGES = {
   crashed: ({ label }) => `${label} stopped unexpectedly. Tap Retry.`,
 };
 const KINDS = ['text', 'image'], QUALITIES = ['standard', 'pro'];
-/** Where Settings keeps its switches and picks. */
-const switchKey = (kind, provider) => `ai_${kind}_sub_enabled:${provider}`, pickKey = (kind) => `ai_${kind}_default`;
+/** Where Settings keeps its switches, its picks and the models added there. */
+const switchKey = (kind, provider) => `ai_${kind}_sub_enabled:${provider}`, pickKey = (kind) => `ai_${kind}_default`, modelsKey = (provider) => `ai_text_api_models:${provider}`;
 const same = (a, b) => !!a && !!b && a.mode === b.mode && a.provider === b.provider;
 const isObject = (o) => typeof o === 'object' && o !== null && !Array.isArray(o);
 const no = (message) => new AppError(400, message, 'ai_choice');
@@ -62,13 +62,18 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
     if (s.mode === 'api') return true;
     const set = db.getSetting(switchKey(kind, s.provider)); return set === null ? s.optIn : set === '1';
   }
-  /** With the models agy listed itself, once it was asked. Until then only the ones named here or in .env. */
-  function live(s) {
+  /** The models added in Settings to an API for the text. A row that cannot be read is as good as none, and so is a name in it that is no good. */
+  function savedTextApiModels(provider) {
+    try { const o = JSON.parse(db.getSetting(modelsKey(provider))); return Array.isArray(o) ? [...new Set(o.filter((m) => !badApiModelName(provider, m)))] : []; } catch { return []; }
+  }
+  /** With the models added in Settings (text by API only), or those agy listed itself once it was asked. Until then only the ones named here or in .env. */
+  function live(kind, s) {
+    if (kind === 'text' && s.mode === 'api') return withAdded(s, savedTextApiModels(s.provider));
     const listed = s.provider === 'agy' ? probes.last('agy')?.models : null; if (!listed || s.error) return s;
     const models = [...listed].sort((a, b) => s.models.some((m) => m.id === b) - s.models.some((m) => m.id === a)).map((id) => capability(id, 'live'));
     const model = listed.includes(s.model) ? s.model : models[0].id; return { ...s, models, model, ...(s.standardModel && { standardModel: model, proModel: model }) };
   }
-  const sourcesOn = (kind) => config[kind].sources.filter((s) => isOn(kind, s)).map(live);
+  const sourcesOn = (kind) => config[kind].sources.filter((s) => isOn(kind, s)).map((s) => live(kind, s));
   /** Every CLI of a kind, always all of them: a mistake in .env leaves none in the sources, and one that was turned on must still be there to turn off. */
   const clis = (kind) => (kind === 'text' ? TEXT_CLIS : ['agy']).map((provider) => config[kind].sources.find((s) => s.provider === provider)
     ?? { mode: 'subscription', provider, label: labelOf(provider), optIn: false, error: 'Cannot be used until the problem in .env is fixed.' });
@@ -86,7 +91,7 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
     if (!first && wants === 'subscription') { const on = sources.filter((s) => s.mode === 'subscription' && !s.error && isOn(kind, s)); first = on.find((s) => same(s, saved)) ?? on[0]; }
     if (saved && !(saved.env && first?.mode === 'subscription')) { const { env: byEnv, ...pick } = saved; return kind === 'image' && pick.provider === 'agy' ? { ...pick, model: '' } : pick; } // nobody picks a model for pictures by agy; one kept from when that was possible does not count
     if (!first) return null;
-    const { mode, provider, model, effort } = live(first);
+    const { mode, provider, model, effort } = live(kind, first);
     return kind === 'text' ? { mode, provider, model, effort } : { mode, provider, model: '', quality: 'standard' };
   }
 
@@ -187,8 +192,34 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
     const s = sourcesOn(kind).find((x) => same(x, route)), preset = !model || model === s.standardModel || model === s.proModel;
     return { mode: route.mode, provider, model: preset ? '' : model, quality: !preset || !model ? quality : model === s.standardModel ? 'standard' : 'pro' };
   }
-  /** { text_subscriptions: { claude: true }, image_subscriptions: { agy: false }, text: { provider, model, effort }, image: { provider, model, quality } }, each one optional. All of it is saved, or nothing. */
+  /** What is asked for in text_api_models, as [provider, { add, remove }]. Only its shape is checked here, see changeModels. */
+  function modelChanges(asked = {}) {
+    const fine = (c) => isObject(c) && Object.keys(c).length > 0 && Object.entries(c).every(([k, v]) => ['add', 'remove'].includes(k) && typeof v === 'string');
+    if (!isObject(asked) || !Object.entries(asked).every(([provider, c]) => TEXT_APIS.includes(provider) && fine(c))) throw no('Those models could not be read.');
+    return Object.entries(asked);
+  }
+  /** Takes a model out of an API for the text, then puts one in. A pick that loses its model stays the pick and is paused: nothing else steps in for it. */
+  function changeModels(provider, { add, remove }) {
+    const source = config.text.sources.find((s) => s.mode === 'api' && s.provider === provider); if (!source) throw no('That API is not set up for the analysis and the notes.');
+    const write = (ids) => db.setSetting(modelsKey(provider), JSON.stringify(ids));
+    if (remove !== undefined) {
+      const ids = savedTextApiModels(provider);
+      if (source.models.some((m) => m.id === remove)) throw no('That model comes with the app or from .env, so it cannot be removed here.');
+      if (!ids.includes(remove)) throw no('That model is not one that was added here. Reload the page and try again.');
+      write(ids.filter((id) => id !== remove));
+    }
+    if (add === undefined) return;
+    if (badApiModelName(provider, add)) throw no('That is not a model ID this app can use. Copy it from the provider: 120 characters or less, without spaces.');
+    const ids = savedTextApiModels(provider), { models } = withAdded(source, ids); if (models.some((m) => m.id === add)) return; // there already
+    if (models.length >= MAX_MODELS) throw no(`${source.label} has ${MAX_MODELS} models here, which is the most. Remove one first.`);
+    write([...ids, add]);
+  }
+  /**
+   * { text_subscriptions: { claude: true }, image_subscriptions: { agy: false }, text_api_models: { gemini: { add, remove } }, text: { provider, model, effort },
+   * image: { provider, model, quality } }, each one optional. All of it is saved, or nothing.
+   */
   async function save(b) {
+    const changes = modelChanges(b.text_api_models);
     const switches = KINDS.flatMap((kind) => {
       const asked = b[`${kind}_subscriptions`]; if (asked === undefined) return [];
       if (!isObject(asked)) throw no('Those settings could not be read.');
@@ -213,6 +244,7 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
         if (!on && b[kind] === undefined && !wasSaved[kind] && same(before[kind], source)) db.setSetting(pickKey(kind), JSON.stringify(before[kind]));
         if (on && !before[kind] && !savedPick(kind)) db.setSetting(pickKey(kind), JSON.stringify(toKeep(kind, { provider: source.provider }))); // the first one there is
       }
+      for (const change of changes) changeModels(...change); // first, so that the pick below can be a model that is new
       for (const kind of KINDS) if (b[kind] !== undefined) db.setSetting(pickKey(kind), JSON.stringify(toKeep(kind, b[kind])));
     });
     return settings();

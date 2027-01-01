@@ -128,6 +128,11 @@
     <p class="hint" id="s-textHint"></p>
     <div class="pair-fields" id="s-textModelRow"><label class="field"><span>Model</span><select id="s-textModel" data-kind="text" data-choose="model"></select></label>
       <label class="field" id="s-textEffortRow" hidden><span>Effort</span><select id="s-textEffort" data-kind="text" data-choose="effort"></select></label></div>
+    <form id="addModel" autocomplete="off" hidden>
+      <label class="field"><span>Add a model by its ID</span><input id="addModelId" maxlength="120" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-describedby="addModelHint" disabled></label>
+      <div class="row"><button class="btn small primary" id="addModelGo" disabled>Add &amp; use</button><button type="button" class="btn small" id="removeModel" data-act="remove-model" hidden>Remove this model</button></div>
+      <p class="hint" id="addModelHint">Use one that can read pictures. Without a known price it counts at a high estimate toward <code>MONTHLY_BUDGET_USD</code>, a guard in this app and not your bill (on your own server at <code>AI_COST_PER_CALL_USD</code> when that is set, also 0). Effort starts at Default; <code>TEXT_CUSTOM_EFFORTS</code> in <code>.env</code> says which other levels it has.</p>
+    </form>
   </section>
   <section aria-labelledby="scopeImage">
     <div class="line"><h3 id="scopeImage">Nano Banana images</h3><span class="tag" id="tag-image"></span></div>

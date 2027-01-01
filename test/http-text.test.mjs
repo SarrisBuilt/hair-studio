@@ -87,3 +87,16 @@ test('the answer shapes are ones every provider accepts', () => {
   const check = (n) => { if (n.type === 'object') { assert.equal(n.additionalProperties, false); assert.deepEqual(n.required, Object.keys(n.properties)); Object.values(n.properties).forEach(check); } else if (n.type === 'array') check(n.items); else assert.equal(n.type, 'string'); for (const k of Object.keys(n)) assert.ok(['type', 'properties', 'required', 'additionalProperties', 'items', 'enum'].includes(k), k); };
   for (const { name, schema } of [ANALYSIS_SCHEMA, BARBER_SCHEMA]) { assert.match(name, /^\w+$/); check(schema); }
 });
+test('a model added in Settings runs on every API under its own name, at the price of one nobody knows, or at the one set for your own server', async (t) => {
+  const google = () => Response.json({ candidates: [{ content: { parts: [{ text: '{"a":1}' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 500 } });
+  for (const [provider, id, answer, usd, settings] of [
+    ['gemini', 'gemini-2.5-pro', google, 0.008], ['openai', 'gpt-5.4', chat, 0.035], ['anthropic', 'claude-opus-4-6', claude, 0.035], // the prices of a model that is not listed: 2 and 12, or 10 and 50, for a million tokens
+    ['openai-compatible', 'maker/vision:free', chat, 0.035, own], ['openai-compatible', 'llama3.2-vision:11b', chat, 0, { ...own, AI_COST_PER_CALL_USD: '0' }], ['openai-compatible', 'llama3.2-vision:11b', chat, 0.02, { ...own, AI_COST_PER_CALL_USD: '0.02' }],
+  ]) {
+    const { ai, ask, sent, rows } = client(t, provider, () => answer('{"a":1}'), { settings }), name = `${provider} ${id} ${usd}`; assert.throws(() => ask({ model: id }), { code: 'ai_choice' }, name); await ai.save({ text_api_models: { [provider]: { add: id } }, text: { mode: 'api', provider, model: id } });
+    assert.equal(await ask(), '{"a":1}', name); const [{ url, body }] = sent, [row] = rows(); assert.deepEqual([sent.length, row.model, row.status], [1, id, 'settled'], name); assert.ok(Math.abs(row.actual_usd - usd) < 1e-9 && (usd === 0 || settings?.AI_COST_PER_CALL_USD ? row.est_usd === usd : row.est_usd > usd), `${name}: ${JSON.stringify(row)}`);
+    if (provider === 'gemini') { assert.equal(new URL(url).pathname, `/v1beta/models/${id}:generateContent`); assert.equal(body.generationConfig.thinkingConfig, undefined); } else { assert.equal(body.model, id, name); assert.ok(!('reasoning_effort' in body) && !body.output_config?.effort, name); } // no level is made up for it
+  }
+  const broke = client(t, 'openai', () => chat(), { monthlyBudgetUsd: 0.1 }); await broke.ai.save({ text_api_models: { openai: { add: 'gpt-5.4' } }, text: { provider: 'openai', model: 'gpt-5.4' } }); await assert.rejects(broke.ask(), { code: 'budget_limit' }); assert.equal(broke.sent.length, 0);
+  const free = client(t, 'openai-compatible', () => chat(), { monthlyBudgetUsd: 0.1, settings: { ...own, AI_COST_PER_CALL_USD: '0' } }); await free.ai.save({ text_api_models: { 'openai-compatible': { add: 'x:y' } }, text: { provider: 'openai-compatible', model: 'x:y' } }); await free.ask(); assert.equal(free.sent.length, 1);
+});

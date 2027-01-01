@@ -87,7 +87,7 @@ export function createHttpText({ fetchImpl = globalThis.fetch, db, monthlyBudget
   function classify({ label, provider }, model, status, said) {
     const detail = `HTTP ${status}: ${said}`, why = clean(said).slice(0, 200);
     if (status === 401 || status === 403) return fail(502, `${label} refused the API key. Check it in .env, then ${RELOAD}.`, 'bad_key', detail);
-    if (status === 404) return fail(502, provider === 'openai-compatible' ? `The AI server does not know this address or model. Check AI_BASE_URL, including its prefix such as /v1, and the model names in .env, then ${RELOAD}.` : `${label} does not offer the model "${model}" to this key. Pick another one, or check the model names in .env.`, 'bad_model', detail);
+    if (status === 404) return fail(502, provider === 'openai-compatible' ? `The AI server does not know this address or model. Check AI_BASE_URL, including its prefix such as /v1, and the model names in .env, then ${RELOAD}. A model added in Settings can be changed there.` : `${label} does not offer the model "${model}" to this key. Pick another one, or check the model names in .env.`, 'bad_model', detail);
     if (status === 429) return fail(429, `${label} says too many requests, or no credit left. Wait a minute, then tap Retry.`, 'rate_limit', detail);
     return fail(502, `${label} returned an error (HTTP ${status})${why ? `: ${why}` : '.'}`, 'provider', detail);
   }

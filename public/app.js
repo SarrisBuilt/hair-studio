@@ -86,13 +86,29 @@ function choice(kind) {
   const c = pickOf(kind); if (!c) return {};
   return kind === 'text' ? { text_mode: c.mode, text_provider: c.provider, text_model: c.model, text_effort: c.effort } : { image_mode: c.mode, image_provider: c.provider, ...(c.model ? { image_model: c.model } : {}) };
 }
-let saving = Promise.resolve(), unsaved = 0;
-/** Shows a pick at once and keeps it on the server, one after the other in the order they were made. */
-function keep(kind, pick) {
-  Object.assign(state.ai[kind], { current: pick, state: 'ready', error: null }); unsaved++; draw();
-  saving = saving.then(() => api('POST', '/api/ai/settings', { [kind]: pick })).then(() => say('Saved.')).catch((e) => { if (!locked()) toast(e.message, true); }).then(() => { if (!--unsaved) return refresh(); });
+let saving = Promise.resolve(), unsaved = 0, answer = null; // answer: what the server last said on the AI, until the last change is through
+/** Changes the settings on the server, one after the other in the order that was asked for. Resolves to whether this one was saved. */
+function send(body) {
+  let ok = false; unsaved++;
+  saving = saving.then(() => api('POST', '/api/ai/settings', body)).then((r) => { ok = true; answer = r.ai; say('Saved.'); }).catch((e) => { if (!locked()) toast(e.message, true); }).then(async () => {
+    if (--unsaved) return ok; // a newer one is on its way
+    const ai = answer; answer = null;
+    if (ai && !locked()) { state.ai = withV1(ai); draw(); } // now, because the read below can fail
+    await refresh(); return ok;
+  });
   return saving;
 }
+/** Shows a pick at once and keeps it on the server. */
+function keep(kind, pick) { Object.assign(state.ai[kind], { current: pick, state: 'ready', error: null }); draw(); return send({ [kind]: pick }); }
+/** Adds a model to an API for the text or takes one out. A second tap while that is on its way does nothing. */
+async function changeModels(provider, change, more) {
+  if (ui.sending.has('models')) return false;
+  ui.sending.add('models'); try { return await send({ text_api_models: { [provider]: change }, ...more }); } finally { ui.sending.delete('models'); }
+}
+/** The API in use for the text, or null. Only there can a model be added by hand: the CLIs and the pictures have lists of their own. */
+const textApi = () => { const s = sourceOf('text'); return s?.mode === 'api' ? s : null; };
+/** The model in use for the text, when it was added in Settings. */
+const addedModel = () => textApi()?.models.find((m) => m.id === pickOf('text').model && m.source === 'settings')?.id ?? null;
 /** One of the menus was used, on the page or in Settings: part is 'provider', 'model' or 'effort'. */
 function choose(kind, part, value) {
   const [mode, provider] = value.split(':'), s = part === 'provider' ? layerOf(kind).sources.find((x) => x.mode === mode && x.provider === provider) : sourceOf(kind), c = pickOf(kind);
@@ -224,6 +240,12 @@ $('#newSet').addEventListener('submit', (e) => {
 });
 $('#customForm').addEventListener('submit', (e) => { e.preventDefault(); const prompt = $('#customText').value.trim(); if (!prompt) return toast('Describe the cut first', true); tryOn({ mode: 'custom', prompt }, 'Custom cut').then((ok) => { if (ok) $('#customText').value = ''; }); });
 
+$('#addModel').addEventListener('submit', async (e) => {
+  e.preventDefault(); const s = textApi(), field = $('#addModelId'), typed = field.value, id = typed.trim(); if (!s) return;
+  if (!id) return say('Type the ID of a model first.', true);
+  if (await changeModels(s.provider, { add: id }, { text: { mode: 'api', provider: s.provider, model: id } }) && field.value === typed) field.value = '';
+});
+
 async function tryOn(what, name) {
   const s = currentSet();
   if (!s) { toast('Add a front selfie first', true); go('photos'); return false; }
@@ -290,6 +312,8 @@ const GONE = 'The AI picked for this is turned off or not set up any more. Pick 
 const modelOptions = (models, now, checking) => [...(models.some((m) => m.id === now) ? [] : [{ id: now, label: `${now}${checking ? '' : ' (not offered any more)'}` }]), ...models].map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
 const billing = (s) => (s.billing === 'subscription' ? `Runs on the subscription signed in to ${s.label} on the server. What it uses is not tracked here.`
   : s.provider === 'openai-compatible' ? 'Runs on the server set in AI_BASE_URL. Anything it charges is billed to you.' : `Each request is billed to your own ${s.label} key.`);
+/** What a model ID looks like at each API. */
+const MODEL_IDS = { gemini: 'gemini-2.5-pro', openai: 'gpt-5.4', anthropic: 'claude-opus-4-6', 'openai-compatible': 'llama3.2-vision:11b' };
 /** Every provider of a kind, by how it is paid for. One that cannot be picked now stays in the menu, greyed out, and says why. */
 const providerOptions = (kind, all) => Object.entries(MODES[kind]).map(([mode, title]) => `<optgroup label="${title}">${all.filter((x) => x.mode === mode).map((x) => `<option value="${mode}:${x.provider}"${x.why ? ' disabled' : ''}>${esc(x.label)}${x.why ? ` (${esc(x.why)})` : ''}</option>`).join('')}</optgroup>`).join('');
 /** Provider, model and effort menus of one kind. at: '' for the ones on the page, 's-' for the same ones in Settings. */
@@ -308,6 +332,8 @@ function drawAi() {
   $('#s-textModelRow').hidden = !t; $('#s-imageModelRow').hidden = viaAgy() || !i; $('#quality').hidden = viaAgy(); $('#imageModelRow').hidden = viaAgy() || !extra && !i?.models.some((m) => ![i.standardModel, i.proModel].includes(m.id));
   const estimate = i && price(extra ?? modelFor(i, quality())), hints = { text: t ? billing(t) : many('text') ? GONE : '', image: i ? `${billing(i)}${estimate ? ` Estimated price per picture${estimate}.` : ''} A side view is a second picture.` : many('image') ? GONE : 'A side view is a second picture.' };
   for (const [kind, s] of [['text', t], ['image', i]]) { $(`#${kind}Hint`).textContent = hints[kind]; $(`#s-${kind}Hint`).textContent = s ? hints[kind] : ''; } // without one, Settings says why at the top
+  const to = textApi(), field = $('#addModelId'); $('#addModel').hidden = !to; field.disabled = $('#addModelGo').disabled = !to; // Enter must not reach a button that is not there
+  field.placeholder = to ? MODEL_IDS[to.provider] : ''; $('#removeModel').hidden = !addedModel();
 }
 // ---- Settings: which subscriptions this app may use, and what it uses when nothing else is picked ----
 /** What the pill of each state says and its color. What needs somebody comes first: the one at the top shows the first that is true. */
@@ -448,6 +474,8 @@ const actions = {
   'settings-close': () => history.back(),
   sub: ({ sub: kind, provider }) => loadSettings('POST', '/api/ai/settings', { [`${kind}_subscriptions`]: { [provider]: !linkOf(kind, provider)?.enabled } }),
   recheck: () => loadSettings('POST', '/api/ai/connections/refresh'),
+  // The pick stays as it is, so the text is paused until somebody picks another model.
+  'remove-model': async () => { const s = textApi(), id = addedModel(); if (id && await changeModels(s.provider, { remove: id })) $('#s-textModel').focus(); },
   signout: () => act('signout', async () => { await api('POST', '/api/auth/logout'); signedOut(); }),
   style: (d) => tryOn({ mode: 'preset', style_key: d.key }, styles.find((s) => s.key === d.key).name),
   pick: (d) => tryOn({ mode: 'ai_pick', pick_id: d.id }, picksOf(currentSet()).find((r) => r.id === d.id).name),

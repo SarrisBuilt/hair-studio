@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readAi } from '../src/ai-config.mjs';
+import { badApiModelName, readAi } from '../src/ai-config.mjs';
 
 const on = (l) => l.sources.filter((s) => s.optIn), source = (l, provider) => l.sources.find((s) => s.provider === provider), ids = (s) => s.models.map((m) => m.id);
 /** A layer in short: its state, the mode it starts with, and per source that .env sets up "provider: model". */
@@ -128,4 +128,11 @@ test('details of a source, and every key known for hiding', () => {
   const own = source(readAi({ ...L, AI_API_KEY: 'local-key', AI_COST_PER_CALL_USD: '0' }).text, 'openai-compatible'); assert.deepEqual([own.apiKey, own.baseUrl, own.outputMode, own.costPerCallUsd], ['local-key', 'http://127.0.0.1:11434/v1', 'auto', 0]);
   assert.equal(source(readAi({ ...L, ...G, TEXT_PROVIDER: 'local' }).text, 'openai-compatible').apiKey, ''); // never another provider's key
   assert.deepEqual(readAi({ ...G, ...O, ...A, AI_API_KEY: 'x-key', TEXT_PROVIDER: 'codex' }).secrets.sort(), ['a-key', 'g-key', 'o-key', 'x-key']);
+});
+test('a model ID from Settings: one plain part of an address for Google, maker/model and model:tag for the others, never for a CLI', () => {
+  const APIS = ['gemini', 'openai', 'anthropic', 'openai-compatible'], BAD = [undefined, null, 5, {}, ['m'], '', ' ', 'a b', ' m', 'm ', 'm\n', 'a\tb', 'a b', 'a b', 'a\0b', 'a\x7fb', 'a\u0085b', '-m', '--help', 'm?key=1', 'm#x', 'm%2Fx', 'm%3Ax', '%2e%2e', '..', 'a..b', '../x', 'a/../b', 'm'.repeat(121)];
+  for (const provider of APIS) { for (const m of BAD) assert.equal(badApiModelName(provider, m), true, `${provider} ${JSON.stringify(m)}`); for (const m of ['m', 'gemini-2.5-pro', 'gpt_5.4', '__proto__', 'm'.repeat(120)]) assert.equal(badApiModelName(provider, m), false, `${provider} ${m}`); }
+  for (const m of ['meta/llama-3', 'llama3.2-vision:11b', 'maker/model:free', '@maker/model']) assert.deepEqual(APIS.map((provider) => badApiModelName(provider, m)), [true, false, false, false], m);
+  for (const m of ['.', 'a\\b', 'models/x', '/x', 'x:generateContent', 'mé', 'a+b', 'a&b']) assert.equal(badApiModelName('gemini', m), true, m);
+  for (const provider of ['agy', 'claude', 'codex', 'image', 'nope', 'constructor', undefined]) assert.equal(badApiModelName(provider, 'm'), true, String(provider));
 });

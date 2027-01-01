@@ -11,7 +11,7 @@ const MAX_OUT = 4096;
 /** Google stopped this answer on purpose. Whatever came with it is not to be used. */
 const WITHHELD = ['SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'IMAGE_SAFETY', 'IMAGE_PROHIBITED_CONTENT', 'IMAGE_RECITATION'];
 /** Google's refusal in words that say what to do. `detail` is for the server log and must already be free of the key. */
-function classify(status, data, detail, model) {
+function classify(status, data, detail, model, kind) {
   const said = `${data?.error?.status ?? ''} ${data?.error?.message ?? ''} ${JSON.stringify(data?.error?.details ?? '')}`;
   const make = (code, message, as = 502) => Object.assign(new AppError(as, message, code), { detail });
   const badKey = () => make('bad_key', `Google refused the API key. Check GEMINI_API_KEY in .env, then ${RELOAD}.`);
@@ -22,7 +22,7 @@ function classify(status, data, detail, model) {
   if (status === 403 && /SERVICE_DISABLED|API has not been used|not enabled|restrict|PERMISSION_DENIED/i.test(said)) return make('permission', 'Google does not let this API key use Gemini. In Google AI Studio or Cloud Console, check that the Gemini API is enabled for its project and that the key restrictions allow it, then tap Retry.');
   if (status === 403) return badKey();
   if (status === 429) return make('rate_limit', 'Google says too many requests right now. Wait a minute, then tap Retry.', 429);
-  if (status === 404) return make('bad_model', `Google does not offer the model "${model}" to this key. Check the model names in .env, then ${RELOAD}.`);
+  if (status === 404) return make('bad_model', `Google does not offer the model "${model}" to this key. ${kind === 'text' ? 'Pick another one in Settings, or check' : 'Check'} the model names in .env, then ${RELOAD}.`);
   if (status >= 500) return make('provider', 'Gemini has a problem right now. Tap Retry in a moment.');
   return make('provider', 'Gemini did not accept this request. Try again or tweak the request.');
 }
@@ -55,7 +55,7 @@ export function createGemini({ apiKey, fetchImpl = globalThis.fetch, db, monthly
     const isJson = data !== null && typeof data === 'object';
     if (!res.ok) {
       if (res.status >= 400 && res.status < 500 && isJson) spending.settle(spend, 'released', 0); // refused before any work was done
-      throw classify(res.status, data, clean(`HTTP ${res.status}: ${data?.error?.message ?? text.slice(0, 300)}`), model);
+      throw classify(res.status, data, clean(`HTTP ${res.status}: ${data?.error?.message ?? text.slice(0, 300)}`), model, kind);
     }
     if (!isJson) throw fail(502, 'Gemini gave an answer this app could not read. Tap Retry.', 'provider', 'the answer was not JSON');
     spending.settle(spend, 'settled', actualUsd(data));

@@ -34,7 +34,7 @@ const KNOWN = { claude: Object.fromEntries(Object.entries(HTTP.anthropic.models)
 const FAMILY = { agy: /^gemini/i, claude: /claude|^(?:opus|sonnet|haiku)\b/i, codex: /^(?:gpt|codex|o\d)/i };
 const suits = (provider, model) => isName(model) && !ORCHESTRATOR.test(model) && (FAMILY[provider].test(model) || (provider !== 'agy' && !Object.values(FAMILY).some((f) => f.test(model))));
 const TABLE = { ...HTTP, ...CLI };
-export const TEXT_CLIS = Object.keys(CLI), labelOf = (provider) => TABLE[provider].label;
+export const TEXT_APIS = Object.keys(HTTP), TEXT_CLIS = Object.keys(CLI), labelOf = (provider) => TABLE[provider].label;
 /** Google's picture models. Nothing else may be offered for the pictures: a text model would be paid for and draw nothing. */
 const IMAGE_MODELS = ['gemini-3.1-flash-image', 'gemini-3-pro-image'], DRAWS = /(?:^|[-/])image(?:-|$)|nano-?banana/i;
 const ALIASES = { compatible: 'openai-compatible', local: 'openai-compatible', antigravity: 'agy', 'claude-cli': 'claude', 'codex-cli': 'codex' };
@@ -42,7 +42,7 @@ const ALIASES = { compatible: 'openai-compatible', local: 'openai-compatible', a
 const NAME = { gemini: 'GEMINI', openai: 'OPENAI', anthropic: 'ANTHROPIC', 'openai-compatible': 'COMPATIBLE', agy: 'AGY', claude: 'CLAUDE', codex: 'CODEX' };
 const KEY_SETTINGS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'AI_API_KEY'];
 const OUTPUT_MODES = ['auto', 'json_schema', 'json_object', 'prompt'];
-const MAX_MODELS = 50;
+export const MAX_MODELS = 50;
 /** agy models that hand the work to several agents of their own, which means tools. */
 export const ORCHESTRATOR = /orchestrator/i;
 /** Levels at which a model thinks long enough to need more time and more room for its answer. */
@@ -70,10 +70,23 @@ export function isBinary(s) {
 }
 const list = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
-/** What one model can do: { id, label, efforts, defaultEffort, source }. No efforts: it has no such setting, or its name says it. source: 'builtin', 'env' or 'live'. */
+/** What one model can do: { id, label, efforts, defaultEffort, source }. No efforts: it has no such setting, or its name says it. source: 'builtin', 'env', 'settings' or 'live'. */
 export const capability = (id, source, { efforts, usual } = NONE) => ({ id, label: id, efforts, defaultEffort: usual, source });
 /** To a program, a name that starts with a dash would be an option. */
 const isName = (m, forProgram = true) => m.length <= 120 && !/\p{Cc}/u.test(m) && !(forProgram && m.startsWith('-'));
+/**
+ * True for a model name that Settings may not add to this API. It comes from a request, so it is held to more than a name in .env: no spaces, and nothing
+ * that could mean something in an address. Google's goes into the path of one and has to be a single plain part of it; the others take "maker/model" and "model:tag".
+ */
+export function badApiModelName(provider, m) {
+  if (!TEXT_APIS.includes(provider) || typeof m !== 'string' || !m || !isName(m) || /[\s?#%]/.test(m) || m.includes('..')) return true;
+  return provider === 'gemini' && (m === '.' || !/^[A-Za-z0-9._-]+$/.test(m));
+}
+/** An API for the text with the models added in Settings behind the others. One that the app or .env offers too stays theirs, and what no longer fits is left out. */
+export function withAdded(source, ids) {
+  const more = ids.filter((id) => !source.models.some((m) => m.id === id)).map((id) => capability(id, 'settings', source.custom));
+  return { ...source, models: [...source.models, ...more].slice(0, MAX_MODELS) };
+}
 /** The models on offer: `named` from .env, then the app's own. `where` is the setting to look at when one is no good. custom: what a model nobody here knows can do. */
 function offer(provider, named, own, where, custom = CUSTOM[provider]) {
   if (named.some((m) => !isName(m, Object.hasOwn(CLI, provider)))) throw new Bad(`${where} in .env must hold model names of 120 characters or less.`);
@@ -87,6 +100,7 @@ function offer(provider, named, own, where, custom = CUSTOM[provider]) {
 /**
  * { text, image, secrets }. A layer is { state: 'ready' | 'disabled' | 'invalid', error, start, wants, sources, apis }. state is what .env alone makes of it.
  * start: { mode, provider }, the source used until one is picked, or null. wants: the mode .env insists on, or ''. A source: { mode, provider, label, billing, optIn, model, effort, models, ... };
+ * custom, on a text one: what a model that nobody here knows can do there.
  * one with an `error` is a CLI that cannot be switched on until its settings are put right. apis: every API the layer could use, set up or not (see withApis).
  */
 export function readAi(env = process.env) {
@@ -170,11 +184,11 @@ export function readAi(env = process.env) {
       const { provider } = source, table = TABLE[provider].models, own = (k) => either(`${NAME[provider]}_${k}`), fits = (m) => !shared || suits(provider, m), where = `TEXT_MODEL, TEXT_SUB_MODEL or TEXT_${NAME[provider]}_MODEL (or its list)`;
       const model = own('MODEL') || [general('MODEL')].filter(fits)[0] || Object.keys(table)[0], more = own('MODELS') ? list(own('MODELS')) : list(general('MODELS')).filter(fits);
       if (!model) throw new Bad('AI_BASE_URL needs a model name. Set TEXT_MODEL in .env (or TEXT_COMPATIBLE_MODEL next to another API) to a vision model your server offers.');
-      const models = offer(provider, [model, ...more], table, where, provider === 'agy' ? NONE : customLevels(`${NAME[provider]}_CUSTOM_EFFORTS`) ?? forCustom), [first] = models;
+      const custom = (provider === 'agy' ? NONE : customLevels(`${NAME[provider]}_CUSTOM_EFFORTS`) ?? forCustom) ?? CUSTOM[provider], models = offer(provider, [model, ...more], table, where, custom), [first] = models;
       const has = (x) => (first.efforts.length ? first.efforts.includes(x) : !x); let effort = (own('EFFORT') || general('EFFORT')).toLowerCase() || first.defaultEffort;
       if (shared && !own('EFFORT') && !has(effort)) effort = first.defaultEffort;
       if (!has(effort)) throw new Bad(`TEXT_EFFORT, TEXT_SUB_EFFORT or TEXT_${NAME[provider]}_EFFORT in .env is not a level its model has. ${first.efforts.length ? `Use one of: ${first.efforts.join(', ')}. TEXT_CUSTOM_EFFORTS says which ones a model of your own has.` : 'That model has none, so leave it blank.'}`);
-      return { ...source, model: first.id, effort, models };
+      return { ...source, model: first.id, effort, models, custom };
     }
     const sources = [
       ...apis.map((p, i) => withModels(http(p), (k) => (i ? '' : either(k)))),

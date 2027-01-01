@@ -276,6 +276,7 @@ dialog p{color:var(--mute);margin-top:8px;font-size:15px}
 .rows small{display:block;margin-top:4px;color:var(--mute-2);font-size:13px;line-height:1.45;overflow-wrap:anywhere}.rows small:empty{display:none}
 .rows .state{width:26px;color:var(--mute-2);font-size:13px;font-weight:500;text-align:right}
 .settings .hint+.rows{margin-top:12px}.settings .field{margin:12px 0 0}.settings .field.lead{margin-top:18px}.settings .field>span:not(.sr){font-size:13px;font-weight:500}.settings .pair-fields .field{flex:2 1 150px}.settings .pair-fields .field+.field{flex:1 1 90px}
+#addModel .row{flex-wrap:wrap}
 dialog .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
 .toasts{position:fixed;z-index:20;left:12px;right:12px;top:calc(62px + env(safe-area-inset-top,0px));display:grid;gap:8px;justify-items:center;pointer-events:none}
 .toast{max-width:480px;padding:12px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:600;box-shadow:var(--shadow-md);animation:up .18s ease-out}
