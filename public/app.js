@@ -117,7 +117,9 @@ function choose(kind, part, value) {
     const preset = value === s.standardModel ? 'standard' : value === s.proModel ? 'pro' : null; // the quality buttons under another name
     return keep(kind, { mode: s.mode, provider: s.provider, model: part === 'provider' || preset ? '' : value, quality: preset ?? quality() });
   }
-  if (part === 'provider') return keep(kind, { mode, provider, model: s.model, effort: s.effort });
+  if (part === 'provider') { // what .env asks for may not be there: then the first model, or the usual level, which the menus show
+    const m = s.models.find((x) => x.id === s.model) ?? s.models[0]; return keep(kind, { mode, provider, model: m?.id ?? s.model, effort: !m || m.efforts.includes(s.effort) ? s.effort : m.defaultEffort });
+  }
   if (part === 'effort') return keep(kind, { ...c, effort: value });
   const { efforts, defaultEffort } = s.models.find((m) => m.id === value); return keep(kind, { ...c, model: value, effort: efforts.includes(c.effort) ? c.effort : defaultEffort });
 }
@@ -194,6 +196,13 @@ async function shrink(file) {
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
   return c.toDataURL('image/jpeg', 0.9);
 }
+/** The same picture a quarter turn to the right, for a photo whose camera did not say which way is up. */
+async function turn(url) {
+  const img = new Image(); img.src = url; await img.decode();
+  const c = document.createElement('canvas'); c.width = img.naturalHeight; c.height = img.naturalWidth;
+  const g = c.getContext('2d'); g.translate(c.width, 0); g.rotate(Math.PI / 2); g.drawImage(img, 0, 0);
+  return c.toDataURL('image/jpeg', 0.9);
+}
 function showPicked(el, url) { el.classList.toggle('has', !!url); $('img', el)?.remove(); if (url) { const i = new Image(); i.alt = ''; i.src = url; el.append(i); } }
 document.addEventListener('change', async (e) => {
   const t = e.target;
@@ -211,24 +220,24 @@ document.addEventListener('change', async (e) => {
   }
   if (t.dataset.note) await saveNote(t.dataset.render, t.dataset.note, t.value);
 });
-const noteEdits = new Map(); // "render/field" → { value, unsent }, while a line is being saved
-/** Saves one line of a card. A newer edit made meanwhile goes out right after, so the last one typed always wins. */
+const noteEdits = new Map(); // "render/field" → { value, unsent, error }, while a line is being saved, and after that when it could not be
+/** Saves one line of a card. A newer edit made meanwhile goes out right after, so the last one typed always wins. One that could not be saved stays on the card, to try again. */
 async function saveNote(id, field, value) {
   const key = `${id}/${field}`, going = noteEdits.get(key);
-  if (going) { going.value = value; going.unsent = true; return; }
-  const edit = { value, unsent: true }; noteEdits.set(key, edit);
+  if (going && !going.error) { going.value = value; going.unsent = true; return; }
+  const edit = { value, unsent: true, error: null }; noteEdits.set(key, edit); if (going) drawUnsaved();
   let failed;
   while (edit.unsent) {
     edit.unsent = false; failed = null;
     try { await api('PATCH', `/api/renders/${id}`, { barber_notes: { [field]: edit.value } }); } catch (e) { failed = e; }
   }
-  noteEdits.delete(key);
-  if (!failed) { toast('Saved'); await refresh(); } else if (!locked()) toast(failed.message, true);
+  if (!failed) { noteEdits.delete(key); toast('Saved'); await refresh(); return; }
+  edit.error = failed.message; drawUnsaved(); if (!locked()) toast(`Not saved. ${failed.message}`, true);
 }
 function chooseSet(id) { ui.set = id; store.set('set', id); draw(); }
 
 $('#newSet').addEventListener('submit', (e) => {
-  e.preventDefault(); if (!ui.picked.front) return;
+  e.preventDefault(); if (!ui.picked.front || ui.sending.has('rotate')) return;
   $('#saveSet').disabled = true; $('#saveSet').textContent = 'Saving...';
   act('save', async () => {
     const s = await api('POST', '/api/photo-sets', { label: $('#setLabel').value, front: ui.picked.front, side: ui.picked.side });
@@ -426,9 +435,9 @@ const swatchItem = (x) => `<li class="swatch-item"><svg class="swatch-dot" viewB
 function drawBarber() {
   const el = $('#barber'), r = byId(ui.detail);
   if (!ui.barber || !r?.front) { el.hidden = true; return; }
-  if (el.contains(document.activeElement) && document.activeElement.tagName === 'TEXTAREA') return; // somebody is typing in it
+  if (el.contains(document.activeElement) && document.activeElement.tagName === 'TEXTAREA') return drawUnsaved(); // somebody is typing in it
   const n = r.barber_notes, working = isWorking(r.barber_status), womens = r.style_group === 'womens';
-  const line = ([k, label]) => `<label class="${k === 'barber_script' ? 'say' : ''}"><span>${label}</span><textarea rows="1" maxlength="1500" data-note="${k}" data-render="${r.id}">${esc(noteEdits.get(`${r.id}/${k}`)?.value ?? n[k])}</textarea></label>`;
+  const line = ([k, label]) => `<label class="${k === 'barber_script' ? 'say' : ''}"><span>${label}</span><textarea rows="1" maxlength="1500" data-note="${k}" data-render="${r.id}">${esc(noteEdits.get(`${r.id}/${k}`)?.value ?? n[k])}</textarea></label><div class="unsaved" id="unsaved-${k}" role="alert"></div>`;
   const swatches = (n?.color_swatches ?? []).filter((x) => HEX.test(x.hex)); // cards written before color notes have none
   const color = swatches.length || n?.color_formula ? `<section class="color"><h3>Color &amp; codes</h3>${swatches.length ? `<ul class="swatches">${swatches.map(swatchItem).join('')}</ul>` : ''}${line(['color_formula', 'Color formula &amp; placement'])}</section>` : '';
   put(el, `<div class="bar"><button class="icon" data-act="back" aria-label="Back">${BACK}</button><h2>${esc(r.style_name)}</h2></div><div class="body">
@@ -436,7 +445,14 @@ function drawBarber() {
     ${working ? '<p class="est">Writing the notes...</p>' : r.barber_status === 'failed' ? `<p class="err">${esc(r.barber_error ?? 'The notes could not be written.')}</p>` : ''}
     ${n ? `<p class="est">Suggested estimates read from a picture. Confirm them with your ${womens ? 'stylist' : 'barber'}. Tap any line to edit it.</p>${color}${(womens ? FIELDS_WOMENS : FIELDS_MENS).map(line).join('')}` : ''}
     ${working ? '' : `<button class="btn wide" data-act="notes"${off('text')}>${n ? 'Write new notes' : 'Write the notes'}</button>`}</div>`);
-  el.hidden = false;
+  drawUnsaved(); el.hidden = false;
+}
+/** Below each line of the open card that could not be saved: why, and a button to try again. Apart from the card, so that it shows while somebody types in another line. */
+function drawUnsaved() {
+  for (const [k] of [...FIELDS_MENS, ['color_formula']]) {
+    const el = $(`#unsaved-${k}`), why = noteEdits.get(`${ui.detail}/${k}`)?.error;
+    if (el) put(el, why ? `<p class="err">Not saved. ${esc(why)}</p><button type="button" class="btn small" data-act="save-note" data-field="${k}">Try again</button>` : '');
+  }
 }
 
 // ---- layers: the phone's own Back button closes them ----
@@ -490,14 +506,22 @@ const actions = {
   barber: () => { ui.barber = true; history.pushState({ layer: 2 }, ''); const r = byId(ui.detail); draw(); $('#barber').scrollTop = 0; if (works('text') && !r.barber_notes && !isWorking(r.barber_status)) actions.notes(); },
   notes: async () => {
     if (byId(ui.detail).barber_notes && !await ask('Write new notes?', ['This replaces the notes on this card, your edits too.'], 'Replace')) return;
-    act('notes', () => api('POST', `/api/renders/${ui.detail}/barber`, choice('text')));
+    const id = ui.detail;
+    act('notes', async () => { await api('POST', `/api/renders/${id}/barber`, choice('text')); for (const [key, { error }] of noteEdits) if (error && key.startsWith(`${id}/`)) noteEdits.delete(key); }); // those lines are replaced too
+  },
+  'save-note': ({ field }) => { const edit = noteEdits.get(`${ui.detail}/${field}`); if (edit?.error) return saveNote(ui.detail, field, edit.value); },
+  rotate: async ({ turn: slot }) => {
+    const url = ui.picked[slot]; if (!url || ['rotate', 'save'].some((k) => ui.sending.has(k))) return;
+    ui.sending.add('rotate');
+    try { const turned = await turn(url); if (ui.picked[slot] === url) { ui.picked[slot] = turned; showPicked($(`[data-slot=${slot}] .shot`), turned); } } // unless another one was picked meanwhile
+    catch { toast('That photo could not be rotated. Pick it again.', true); } finally { ui.sending.delete('rotate'); }
   },
   del: async () => { const id = ui.detail; if (await ask('Delete this cut?', ['The pictures and notes go with it. This cannot be undone.'], 'Delete', true)) act('del', async () => { await api('DELETE', `/api/renders/${id}`); history.back(); toast('Deleted'); }); },
   'del-set': async () => { const s = currentSet(), n = setRenders().length; if (await ask(`Delete "${s.label}"?`, [`Its photos${n ? ` and ${n} ${n === 1 ? 'cut' : 'cuts'}` : ''} go with it. This cannot be undone.`], 'Delete', true)) act('del-set', async () => { await api('DELETE', `/api/photo-sets/${s.id}`); toast('Deleted'); }); },
 };
 /** Nothing of the photos stays on the page once somebody has signed out. */
 function signedOut() {
-  auth = { auth_required: true, authenticated: false }; state = EMPTY; loaded = false; ui.detail = null; ui.barber = false; ui.picked = {}; ui.links = null;
+  auth = { auth_required: true, authenticated: false }; state = EMPTY; loaded = false; ui.detail = null; ui.barber = false; ui.picked = {}; ui.links = null; noteEdits.clear();
   $('#detail').innerHTML = ''; put($('#barber'), ''); $$('[data-slot] .shot, #refShot').forEach((el) => showPicked(el, null)); $('#saveSet').disabled = true;
   lock(); draw();
 }

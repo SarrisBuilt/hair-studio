@@ -17,7 +17,7 @@ if (args.includes('--help')) {
   const there = FLAGS[name].filter((f) => !f.split(/,? /).includes(conf.lacks)), print = conf.helpOnStderr ? (s) => process.stderr.write(`${s}\n`) : say;
   there.forEach((f) => print(name === 'codex' ? `  ${f}\n          what it does` : `  ${f}   what it does`)); if (conf.helpNote) say(conf.helpNote); if (conf.helpWarns) process.stderr.write(`${conf.helpWarns}\n`); process.exitCode = conf.helpExit ?? 0; // laid out like the real ones
 }
-else if (name === 'claude' && args[0] === 'auth') say(conf.claudeAuth ?? { loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'pro' });
+else if (name === 'claude' && args[0] === 'auth') { say(conf.claudeAuth ?? { loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'pro' }); process.exitCode = conf.claudeAuthExit ?? 0; }
 else if (name === 'codex' && args[0] === 'login') {
   if (conf.swapAuth) fs.writeFileSync(path.join(home, 'codex', 'auth.json'), conf.swapAuth); // the original changes between the check and the question
   process.stderr.write(`${conf.codexAuth ?? 'Logged in using ChatGPT'}\n`);

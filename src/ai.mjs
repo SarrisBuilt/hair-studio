@@ -1,6 +1,6 @@
 // Every AI job goes through here. A job is given a route { mode, provider, base_url, model, effort } when it is asked for, and runs
 // on that route or not at all: whatever goes wrong, it is never sent to another provider, and never from a subscription to a key.
-import { MAX_MODELS, ORCHESTRATOR, TEXT_APIS, TEXT_CLIS, badApiModelName, capability, isHeavy, labelOf, sentEffort, withAdded } from './ai-config.mjs';
+import { MAX_MODELS, ORCHESTRATOR, TEXT_APIS, TEXT_CLIS, badApiModelName, capability, isHeavy, labelOf, sentEffort, withAdded, withListed } from './ai-config.mjs';
 import { AppError, redact } from './errors.mjs';
 import { createAgy } from './agy.mjs';
 import { CLI_TIMEOUT_MS, CliError } from './cli-exec.mjs';
@@ -66,10 +66,11 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
   function savedTextApiModels(provider) {
     try { const o = JSON.parse(db.getSetting(modelsKey(provider))); return Array.isArray(o) ? [...new Set(o.filter((m) => !badApiModelName(provider, m)))] : []; } catch { return []; }
   }
-  /** With the models added in Settings (text by API only), or those agy listed itself once it was asked. Until then only the ones named here or in .env. */
+  /** With the models added in Settings (text by API only), or those agy or codex listed itself once it was looked at. Until then only the ones named here or in .env. */
   function live(kind, s) {
     if (kind === 'text' && s.mode === 'api') return withAdded(s, savedTextApiModels(s.provider));
-    const listed = s.provider === 'agy' ? probes.last('agy')?.models : null; if (!listed || s.error) return s;
+    const listed = probes.last(s.provider)?.models; if (!listed || s.error) return s;
+    if (s.provider === 'codex') return withListed(s, listed);
     const models = [...listed].sort((a, b) => s.models.some((m) => m.id === b) - s.models.some((m) => m.id === a)).map((id) => capability(id, 'live'));
     const model = listed.includes(s.model) ? s.model : models[0].id; return { ...s, models, model, ...(s.standardModel && { standardModel: model, proModel: model }) };
   }
@@ -90,8 +91,11 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
     let first = start && sources.find((s) => same(s, start));
     if (!first && wants === 'subscription') { const on = sources.filter((s) => s.mode === 'subscription' && !s.error && isOn(kind, s)); first = on.find((s) => same(s, saved)) ?? on[0]; }
     if (saved && !(saved.env && first?.mode === 'subscription')) { const { env: byEnv, ...pick } = saved; return kind === 'image' && pick.provider === 'agy' ? { ...pick, model: '' } : pick; } // nobody picks a model for pictures by agy; one kept from when that was possible does not count
-    if (!first) return null;
-    const { mode, provider, model, effort } = live(kind, first);
+    return first ? startOf(kind, first) : null;
+  }
+  /** What a source begins with. Whether that is on offer is for paused() to say. */
+  function startOf(kind, source) {
+    const { mode, provider, model, effort } = live(kind, source);
     return kind === 'text' ? { mode, provider, model, effort } : { mode, provider, model: '', quality: 'standard' };
   }
 
@@ -136,6 +140,11 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
     if (source.mode === 'subscription' && !source.error) await probes.ready(source.provider);
   }
 
+  /** What codex offers is looked at before each of its jobs: a waiting one may be from before a restart, and its model or level gone since then. */
+  async function knowCodex({ model }, signal) {
+    const s = config.text.sources.find((x) => x.provider === 'codex'); if (!s || s.error || !isOn('text', s)) return; // sourceOf() says so
+    const { error } = await probes.check('codex'); if (error) await viaCli(s, model, signal, () => { throw error; });
+  }
   /** The source a route was made for. Gone, turned off or changed since then means the job does not run. */
   function sourceOf(kind, route) {
     const { state, error } = config[kind]; if (state === 'invalid') throw new AppError(503, error, 'not_configured');
@@ -153,7 +162,7 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
     const s = on.find((x) => same(x, current)), label = config[kind].sources.find((x) => same(x, current))?.label ?? 'The provider picked for this';
     if (!s) return `${label} is turned off or not set up any more, so this is paused. ${on.length ? 'Pick an available provider to go on.' : 'Turn a provider on in Settings.'}`;
     const why = blocked(s); if (why) return `${s.label}: ${why}`;
-    if (s.provider === 'agy' && !probes.last('agy')) return null; // what it offers is not known yet, and is looked at before a job is taken
+    if (['agy', 'codex'].includes(s.provider) && !probes.last(s.provider)) return null; // what it offers is not known yet, and is looked at before a job is taken
     const cap = s.models.find((m) => m.id === (current.model || (current.quality === 'pro' ? s.proModel : s.standardModel)));
     return cap && hasLevel(cap, current.effort ?? cap.defaultEffort) ? null : `${s.label} does not offer the model or effort picked for this any more, so this is paused. Pick another one to go on.`;
   }
@@ -242,7 +251,7 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
         db.setSetting(switchKey(kind, source.provider), on ? '1' : '0');
         // The source .env started with is turned off: written down as the pick, or a later .env without it would start with the key next to it, and bill that.
         if (!on && b[kind] === undefined && !wasSaved[kind] && same(before[kind], source)) db.setSetting(pickKey(kind), JSON.stringify(before[kind]));
-        if (on && !before[kind] && !savedPick(kind)) db.setSetting(pickKey(kind), JSON.stringify(toKeep(kind, { provider: source.provider }))); // the first one there is
+        if (on && !before[kind] && !savedPick(kind)) db.setSetting(pickKey(kind), JSON.stringify(startOf(kind, source))); // the first one there is
       }
       for (const change of changes) changeModels(...change); // first, so that the pick below can be a model that is new
       for (const kind of KINDS) if (b[kind] !== undefined) db.setSetting(pickKey(kind), JSON.stringify(toKeep(kind, b[kind])));
@@ -270,6 +279,7 @@ export function createAi({ config, db, monthlyBudgetUsd, fetchImpl, now, dataDir
 
     /** A question about photos on a text route. images: [{ mimeType, data }], data in base64. Resolves to the text of the answer; the caller checks it. */
     async askJson({ route, prompt, images, schema, signal }) {
+      if (route.provider === 'codex') await knowCodex(route, signal);
       const source = sourceOf('text', route), { model } = route, effort = sentEffort(route.effort ?? source.models.find((m) => m.id === model)?.defaultEffort);
       if (source.provider === 'gemini') return gemini.askJson({ model, effort, prompt, images, signal });
       if (source.billing === 'api') return http.askJson({ source, model, effort, prompt, images, schema, signal });

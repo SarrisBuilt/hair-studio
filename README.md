@@ -18,7 +18,7 @@ Try realistic haircuts on your own selfies without paying weekly app fees or han
 - **Built to keep your real face:** Strict identity-lock prompts instruct the model to preserve facial features, skin texture, ears, expression, lighting, clothing, hairline, and density rather than beautifying your face (results still vary by photo and model).
 - **38 curated styles (19 Men's + 19 Women's):** Auto-detects the right catalog from your photo during analysis, with a one-tap switch at any time.
 - **AI face-shape consultation:** Analyzes face shape, hair texture, density, and hairline, then picks 6 tailored cuts (4 flattering upgrades + 2 bold wildcards).
-- **Front + side angle matching:** Add an optional side or 3/4 selfie and every cut renders both angles using the finished front view as its guide.
+- **Front + side angle matching:** Add an optional side or 3/4 selfie (with one-tap 90-degree rotation before upload if a phone photo is sideways) and every cut renders both angles using the finished front view as its guide.
 - **Steal a Cut + Quick Tweaks:** Upload any reference photo to copy only the hairstyle onto your head, or refine any render with one-tap chips ("Higher fade", "Add curtain bangs", "2 inches shorter") or your own words.
 - **Show the Barber / Show the Stylist card:** Generates editable chair notes (lengths, taper/layering, styling product, and a short script to read out) paired with your front and side renders.
 - **Your choice of AI:** Pictures by Gemini API key or a signed-in Antigravity CLI. Analysis and notes on Gemini, OpenAI, Anthropic, any OpenAI-compatible server (Ollama, LM Studio, OpenRouter), or the `agy`, `claude` and `codex` CLIs. Several can be set up at once: pick the provider, model and effort in the app.
@@ -93,7 +93,9 @@ docker compose up -d --force-recreate
 
 ## Choose Your AI
 
-Two parts of the app use AI, and each has its own source. A failure in one never moves its work to another provider, and never from a subscription to an API key.
+Two parts of the app use AI, and each has its own source. A failure in one never moves its work to another provider, and never from a subscription to an API key. Everything is configured in one **Settings** dialog:
+
+![Hair Studio AI provider Settings dialog showing Analysis and notes with connected subscription CLI switches, all four API and local server options, custom model ID input, and the independent Nano Banana images scope](docs/images/settings-ui.png)
 
 **Pictures** are made by Google's Nano Banana models, which no other provider offers. So there are two sources, both Google:
 
@@ -112,7 +114,7 @@ Two parts of the app use AI, and each has its own source. A failure in one never
 | `openai-compatible` | `AI_BASE_URL`, a model name, optional `AI_API_KEY` | none, it must be a vision model | default, low to xhigh |
 | `agy` | Antigravity CLI, signed in | `Gemini Neon (Medium)` | part of the model name |
 | `claude` | Claude Code CLI, signed in with a Claude.ai plan | `sonnet` | default, low to max, starts at high (none on `haiku`) |
-| `codex` | Codex CLI, signed in with ChatGPT | `gpt-6-astra` | default, low to max, starts at medium, and ultra on `gpt-6-astra` |
+| `codex` | Codex CLI, signed in with ChatGPT | `gpt-6-astra` (plus vision models discovered from your Codex account) | default, low to max, starts at medium, and ultra on `gpt-6-astra` |
 
 **Subscriptions: the Settings page.** The button at the top opens Settings. It shows which of the three CLIs are installed and signed in to a subscription on the server, each with a switch. Every switch is off until you turn it on, and there is one for text and one for images: turning on `agy` for the analysis does not turn it on for pictures. Looking asks the CLIs no question and uses nothing up. `.env` can turn a CLI on as well (`TEXT_SUB_PROVIDERS=claude,codex`, `AGY_IMAGE_ENABLED=1`), but a switch you have touched always wins, also after a restart. When `.env` names no CLI, `TEXT_SUB_MODEL`, `TEXT_SUB_MODELS` and `TEXT_SUB_EFFORT` are for the one you turn on, and so are `TEXT_MODEL`, `TEXT_MODELS` and `TEXT_EFFORT` while there is no API key; what cannot be meant for that CLI is left out. With `TEXT_MODE=subscription` or `IMAGE_MODE=subscription` and nothing turned on, nothing runs, also not on a key.
 

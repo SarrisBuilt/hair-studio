@@ -7,9 +7,11 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { findImage } from '../src/agy.mjs';
+import { codexModels } from '../src/cli-text.mjs';
 import { childEnv, classify, cleanDeadJobDirs, forgetFlags, noteBox, noteOwner } from '../src/cli-exec.mjs';
+import { decodeUpload } from '../src/files.mjs';
 import { ANALYSIS_SCHEMA, readAnalysis } from '../src/prompts.mjs';
-import { AGY_MODELS, LEAKS, LINKS, OTHER_MODELS, SLOW, WINDOWS, alive, build, codexAuth, jpeg, jwt, sandbox, startOf, until } from '../support/helpers.mjs';
+import { AGY_MODELS, FRONT, LEAKS, LINKS, OTHER_MODELS, SLOW, WINDOWS, alive, build, codexAuth, codexModel, jpeg, jwt, sandbox, startOf, until } from '../support/helpers.mjs';
 
 const PRIVATE = WINDOWS ? 0o666 : 0o600; // Windows has no such bits, and always says this
 const PHOTOS = [jpeg(900), jpeg(1000)].map((b) => ({ mimeType: 'image/jpeg', data: b.toString('base64') }));
@@ -18,7 +20,8 @@ const code = async (promise) => (await failure(promise)).code;
 /** One CLI as the only source, in a sandbox. */
 function client(t, provider, conf = {}, settings = {}, more = {}) {
   const sb = sandbox(t, conf), p = build(t, { sb, settings: { TEXT_PROVIDER: provider, IMAGE_PROVIDER: 'agy', ...settings }, ...more }); t.after(() => p.db.close());
-  const say = (prompt = 'look', o = {}) => p.ai.askJson({ route: p.ai.pick('text', { model: o.model, effort: o.effort }), prompt, images: PHOTOS, schema: ANALYSIS_SCHEMA, signal: o.signal });
+  const routes = new Map(), routeOf = ({ model, effort }) => { const k = JSON.stringify([model, effort]); if (!routes.has(k)) routes.set(k, p.ai.pick('text', { model, effort })); return routes.get(k); }; // picked once and kept, as a waiting job does
+  const say = (prompt = 'look', o = {}) => p.ai.askJson({ route: routeOf(o), prompt, images: PHOTOS, schema: ANALYSIS_SCHEMA, signal: o.signal });
   const draw = (prompt = 'a crop', o = {}) => p.ai.renderImage({ route: p.ai.pick('image', o), prompt, images: PHOTOS, aspectRatio: '3:4', signal: o.signal });
   return { ...p, sb, say, draw, jobs: () => { try { return readdirSync(path.join(p.dataDir, 'tmp')); } catch { return []; } }, free: () => assert.deepEqual([p.fake.calls.length, p.db.get('SELECT count(*) n FROM spend_events').n], [0, 0]) };
 }
@@ -57,6 +60,10 @@ test('claude: signed in is checked first, then one question with the photos insi
 test('claude: signed out, on a key, or unclear means nothing is sent', async (t) => {
   for (const claudeAuth of [{ loggedIn: false }, { loggedIn: true, authMethod: 'api_key', subscriptionType: 'max' }, { loggedIn: true, authMethod: 'claude.ai' }, { loggedIn: 'true', authMethod: 'claude.ai', subscriptionType: 'max' }, 'not json', '']) { const c = client(t, 'claude', { claudeAuth }), e = await failure(c.say()); assert.equal(e.code, 'auth', JSON.stringify(claudeAuth)); assert.match(e.message, /nothing was sent/); assert.equal(c.sb.cli().length, 1); c.free(); }
 });
+test('claude: a sign-in check that fails counts as no, whatever it printed', async (t) => {
+  const c = client(t, 'claude', { claudeAuthExit: 7 }), e = await failure(c.say()); assert.equal(e.code, 'auth'); assert.match(e.detail, /exit 7/); assert.equal(c.sb.cli().length, 1); assert.equal((await c.ai.settings()).connections.text.find((x) => x.provider === 'claude').connected, false); c.free();
+  c.sb.setConf({}); await c.ai.settings({ fresh: true }); await c.say(); // the same words with exit 0 are fine
+});
 test('claude: a tool that starts ends the run, and other failures are plain', async (t) => {
   const use = (name, type = 'tool_use') => ({ type: 'assistant', message: { content: [{ type, name, input: {} }] } }), c = client(t, 'claude', { lines: [use('Bash')], stay: true }), began = Date.now();
   assert.equal(await code(c.say()), 'policy'); assert.ok(Date.now() - began < 5000 * SLOW); c.sb.setConf({ lines: [use('web_search', 'server_tool_use')], stay: true }); assert.equal(await code(c.say()), 'policy');
@@ -67,15 +74,15 @@ test('claude: a tool that starts ends the run, and other failures are plain', as
 // ---- codex ----
 test('codex: signed in with ChatGPT is checked first, then the photos as files and every tool off', async (t) => {
   const { sb, say, jobs, free } = client(t, 'codex'); assert.equal(readAnalysis(await say('look at this')).face_shape, 'Oval');
-  const [who, run] = sb.cli(); assert.deepEqual(who.args, ['login', 'status']); const { args } = run;
+  const [look, who, run] = sb.cli(); assert.deepEqual(look.args, ['login', 'status']); assert.deepEqual(who.args, ['login', 'status']); const { args } = run;
   for (const f of ['--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules']) assert.ok(args.includes(f), f); assert.deepEqual(args.flatMap((a, i) => (a === '--disable' ? [args[i + 1]] : [])), ['shell_tool', 'unified_exec', 'apps', 'browser_use', 'computer_use', 'image_generation', 'multi_agent']);
   assert.deepEqual(args.flatMap((a, i) => (a === '-c' ? [args[i + 1]] : [])), ['web_search="disabled"', 'mcp_servers={}', 'project_doc_max_bytes=0', 'model_reasoning_effort="medium"']); assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only'); assert.equal(args[args.indexOf('-m') + 1], 'gpt-6-astra');
   assert.deepEqual(args.flatMap((a, i) => (a === '-i' ? [path.basename(args[i + 1])] : [])), ['image-1.jpg', 'image-2.jpg']); assert.deepEqual(['image-1.jpg', 'image-2.jpg'].map((f) => Buffer.from(run.files[f], 'latin1').toString('base64')), PHOTOS.map((p) => p.data)); assert.deepEqual(JSON.parse(run.files['schema.json']), ANALYSIS_SCHEMA.schema);
-  assert.match(run.stdin, /^Use no tools.*look at this$/s); for (const r of [who, run]) noKeys(r.env); assert.deepEqual(jobs(), []); free();
+  assert.match(run.stdin, /^Use no tools.*look at this$/s); for (const r of [look, who, run]) noKeys(r.env); assert.deepEqual(jobs(), []); free();
 });
 test('codex: works from a private copy of the sign-in, the same one from the first check to the answer', async (t) => {
-  const { sb, say, jobs } = client(t, 'codex', { swapAuth: codexAuth({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-swapped' }) }), original = readFileSync(sb.at('codex/auth.json'), 'latin1'); await say(); // the original is swapped while the sign-in is being checked
-  const steps = [...sb.helps(), ...sb.cli()]; assert.deepEqual(steps.map((r) => r.args[0]), ['exec', 'login', 'exec']); assert.equal(new Set(steps.map((r) => r.cwd)).size, 1);
+  const { ai, sb, say, jobs } = client(t, 'codex'), original = readFileSync(sb.at('codex/auth.json'), 'latin1'); await ai.warm(); forgetFlags(); const before = [sb.helps().length, sb.cli().length]; sb.setConf({ swapAuth: codexAuth({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-swapped' }) }); await say(); // the original is swapped while the sign-in is being checked
+  const steps = [...sb.helps().slice(before[0]), ...sb.cli().slice(before[1])].filter((r) => r.name === 'codex'); assert.deepEqual(steps.map((r) => r.args[0]), ['exec', 'login', 'exec']); assert.equal(new Set(steps.map((r) => r.cwd)).size, 1);
   for (const r of steps) { assert.equal(r.env.CODEX_HOME, path.join(r.cwd, 'codex-home')); assert.deepEqual(r.codexHome, { files: { 'auth.json': original }, mode: PRIVATE }); } // no AGENTS.md, no settings, and nothing of the swap
   assert.match(readFileSync(sb.at('codex/auth.json'), 'utf8'), /sk-swapped/); assert.deepEqual(jobs(), []); assert.equal(await code(say()), 'auth'); // the next job does see it
 });
@@ -117,6 +124,29 @@ test('effort: every level reaches claude and codex as it is, and a model without
   for (const [x, o] of [[c, { model: 'my-model', effort: 'high' }], [d, { model: 'my-model', effort: 'low' }], [c, { model: 'opus', effort: 'ultra' }], [c, { model: 'haiku', effort: 'low' }], [d, { model: 'gpt-5.6-luna', effort: 'ultra' }], [d, { model: 'gpt-6-astra', effort: 'low" -c x="' }]]) assert.throws(() => x.ai.pick('text', o), { status: 400 }, JSON.stringify(o));
 });
 
+test('codex: its own list of models counts when it is sound, else there is none', (t) => {
+  const sb = sandbox(t), file = sb.at('codex/models_cache.json'), read = (x) => { writeFileSync(file, typeof x === 'string' ? x : JSON.stringify(x)); return codexModels(sb.env); }; assert.equal(codexModels(sb.env), null);
+  const good = { models: [codexModel('new-one'), codexModel('hidden', { visibility: 'hide' }), codexModel('blind', { input_modalities: ['text'] }), codexModel('--flag'), codexModel('x'.repeat(121)), codexModel('a\nb'), codexModel('odd-default', { default_reasoning_level: 'odd' }), codexModel('no-level', { supported_reasoning_levels: [] })] };
+  assert.deepEqual(read(good), [['new-one', ['default', 'low', 'max'], 'low'], ['odd-default', ['default', 'low', 'max'], 'default'], ['no-level', [], '']].map(([id, efforts, defaultEffort]) => ({ id, label: id, efforts, defaultEffort, source: 'live' })));
+  for (const none of [{ models: [] }, { models: [codexModel('hidden', { visibility: 'hide' }), codexModel('blind', { input_modalities: ['text'] })] }]) assert.deepEqual(read(none), []); // it does say that there is none
+  for (const bad of ['', 'not json', 'null', '{}', { models: {} }, { models: [null] }, { models: [codexModel('a', { supported_reasoning_levels: undefined })] }, { models: [codexModel('a'), codexModel('a')] }]) assert.equal(read(bad), null, JSON.stringify(bad));
+  if (LINKS) { read(good); rmSync(file); writeFileSync(`${file}.real`, JSON.stringify(good)); symlinkSync(`${file}.real`, file); assert.equal(codexModels(sb.env), null); }
+});
+test('codex: a model only its own list has is asked with its level, also right after a restart, and not while signed out', async (t) => {
+  const c = client(t, 'codex'), write = (...m) => writeFileSync(c.sb.at('codex/models_cache.json'), JSON.stringify({ models: m })), route = { mode: 'subscription', provider: 'codex', base_url: '', model: 'new-one', effort: 'max' }, asks = (r) => c.ai.askJson({ route: r, prompt: 'look', images: PHOTOS, schema: ANALYSIS_SCHEMA });
+  write(codexModel('new-one')); await asks(route); const { args } = c.sb.cli().at(-1); assert.equal(args[args.indexOf('-m') + 1], 'new-one'); assert.ok(args.includes('model_reasoning_effort="max"')); // nobody had looked before this
+  const runs = c.sb.cli().length; for (const r of [{ ...route, model: 'gone' }, { ...route, effort: 'ultra' }]) assert.equal(await code(asks(r)), 'provider_changed'); assert.equal(c.sb.cli().length, runs);
+  c.sb.setConf({ codexAuth: 'Not logged in' }); await c.ai.settings({ fresh: true }); const e = await failure(asks(route)); assert.equal(e.code, 'auth'); assert.match(e.message, /nothing was sent/); assert.ok(!c.sb.cli().slice(runs).some((r) => r.args[0] === 'exec')); c.free();
+});
+test('codex: a job that waited through a restart is not sent when its model or its level is gone by then, whichever it is', async (t) => {
+  const level = (...l) => ({ supported_reasoning_levels: l.map((effort) => ({ effort })) }), route = { mode: 'subscription', provider: 'codex', base_url: '', model: 'gpt-6-astra', effort: 'high' };
+  for (const [what, models, sent] of [['the model', [codexModel('new-one')], false], ['the level', [codexModel('gpt-6-astra', level('low'))], false], ['all of them', [], false], ['nothing', [codexModel('gpt-6-astra', level('low', 'high'))], true]]) {
+    const c = client(t, 'codex'), id = randomUUID(); writeFileSync(c.sb.at('codex/models_cache.json'), JSON.stringify({ models }));
+    c.db.addPhotoSet({ id, label: 'x', style_group: 'auto', front_path: c.files.savePhoto('photos', `${id}-front`, decodeUpload(FRONT)), side_path: null }); c.db.setPhotoSet(id, { analysis_status: 'queued' }); c.db.addJob('analyze', id, { route });
+    c.ai.warm(); c.queue.open(); await until(() => !c.db.get("SELECT count(*) n FROM jobs WHERE status IN ('queued','running')").n); await c.queue.close(); // like server.mjs: nobody waits for the look
+    const s = c.db.get('SELECT * FROM photo_sets WHERE id = ?', id); assert.equal(s.analysis_status, sent ? 'done' : 'failed', what); if (!sent) assert.match(s.analysis_error, /nothing was sent/); assert.equal(c.sb.cli().filter((r) => r.args[0] === 'exec').length, sent ? 1 : 0, what); c.free();
+  }
+});
 // ---- agy, text ----
 test('agy: a level is part of the model, and exactly the one that was picked is set', async (t) => {
   const c = client(t, 'agy', { models: [...OTHER_MODELS, ...AGY_MODELS] }); await c.ai.settings(); assert.deepEqual((await c.ai.settings()).ai.text.sources[0].models.map((m) => m.id).sort(), AGY_MODELS.map((m) => m.name).sort());

@@ -43,9 +43,11 @@
       <p class="hint">Face the camera in even light, hair as it is today. A side photo is optional and gets you a matching side view.</p>
       <div class="slots">
         <div class="slot" data-slot="front"><div class="shot"><span>Front</span></div>
+          <button type="button" class="btn small ghost turn" data-act="rotate" data-turn="front" aria-label="Rotate 90° (front photo)">Rotate 90°</button>
           <label class="btn small">Camera<input type="file" accept="image/*" capture="user" data-pick="front"></label>
           <label class="btn small ghost">From Gallery<input type="file" accept="image/*" data-pick="front"></label></div>
         <div class="slot" data-slot="side"><div class="shot"><span>Side or 3/4<br><small>optional</small></span></div>
+          <button type="button" class="btn small ghost turn" data-act="rotate" data-turn="side" aria-label="Rotate 90° (side photo)">Rotate 90°</button>
           <label class="btn small">Camera<input type="file" accept="image/*" capture="user" data-pick="side"></label>
           <label class="btn small ghost">From Gallery<input type="file" accept="image/*" data-pick="side"></label></div>
       </div>

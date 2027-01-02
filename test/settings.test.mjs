@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { redact } from '../src/errors.mjs';
-import { AGY_MODELS, KEY, LEAKS, MODELS, OTHER_MODELS, SIDE, WINDOWS, codexAuth, jwt, sandbox, serve, tempDir, until } from '../support/helpers.mjs';
+import { AGY_MODELS, KEY, LEAKS, MODELS, OTHER_MODELS, SIDE, WINDOWS, codexAuth, codexModel, jwt, sandbox, serve, tempDir, until } from '../support/helpers.mjs';
 import { phone } from '../support/phone.mjs';
 
 const G = { GEMINI_API_KEY: KEY }, URL_ = '/api/ai/settings', FULL = { models: [...OTHER_MODELS, ...AGY_MODELS] }, NAMES = AGY_MODELS.map((m) => m.name);
@@ -333,4 +333,74 @@ test('phone: a model that was taken out is gone at once, also when the state can
   await idle(p); await use(); await p.run('actions["remove-model"]()'); await idle(p); paused();
   await use(); await p.run('Promise.all([actions["remove-model"](), send({ text: { provider: "gemini", model: "nope" } })])'); await idle(p); paused(); // a newer change that is refused does not hide it
   await use(); await p.run(`Promise.all([actions["remove-model"](), choose('text', 'model', '${MODELS.text}')])`); await idle(p); assert.deepEqual([p.run("works('text')"), p.run("pickOf('text').model"), p.find('#textModel').innerHTML.includes(NEW)], [true, MODELS.text, false]); // and a newer pick stays
+});
+test('codex: the models and levels it lists itself are on offer, can be picked and are checked', async (t) => {
+  const sb = sandbox(t), write = (...m) => writeFileSync(sb.at('codex/models_cache.json'), JSON.stringify({ models: m })), levels = (r) => Object.fromEntries(of(r.ai.text, 'codex').models.map((m) => [m.id, `${m.efforts}>${m.defaultEffort}`]));
+  write(codexModel('new-one'), codexModel('gpt-6-astra', { supported_reasoning_levels: [{ effort: 'medium' }, { effort: 'high' }], default_reasoning_level: 'high' }), codexModel('hidden', { visibility: 'hide' }));
+  const a = await serve(t, { sb, settings: { TEXT_PROVIDER: 'codex', TEXT_MODELS: 'my-own' } }), s = await a.addSet(), pick = (model, effort) => save(a, { text: { mode: 'subscription', provider: 'codex', model, effort } });
+  assert.deepEqual(levels(await get(a)), { 'gpt-6-astra': 'default,medium,high>high', 'new-one': 'default,low,max>low', 'my-own': 'default>default' }); // gpt-5.6-luna is not in the list, and .env did not ask for it
+  assert.deepEqual((await pick('new-one', 'max')).body.ai.text.current, { mode: 'subscription', provider: 'codex', model: 'new-one', effort: 'max' });
+  for (const [model, effort] of [['new-one', 'ultra'], ['gpt-6-astra', 'low'], ['hidden', 'low'], ['gpt-5.6-luna', 'low']]) { const r = await pick(model, effort); assert.deepEqual([r.status, r.body.code], [400, 'ai_choice'], model); }
+  assert.equal((await analyze(a, s)).status, 202); await a.settle(); assert.deepEqual([lastRoute(a).model, lastRoute(a).effort, (await a.firstSet()).analysis_status], ['new-one', 'max', 'done']);
+  const b = await serve(t, { sb, settings: { TEXT_PROVIDER: 'codex' }, dataDir: a.dataDir }); assert.equal((await b.state()).ai.text.state, 'ready'); assert.equal((await get(b)).ai.text.state, 'ready'); // after a restart, before and after the first look
+  write(codexModel('gpt-6-astra')); const gone = (await again(b)).ai.text; assert.deepEqual([gone.state, gone.current.model], ['unavailable', 'new-one']); assert.equal((await analyze(b, s)).status, 400); // paused, and nothing steps in
+  writeFileSync(sb.at('codex/models_cache.json'), 'broken'); assert.deepEqual(Object.keys(levels(await again(b))), ['gpt-6-astra', 'gpt-5.6-luna']); // the ones that came with the app
+});
+test('codex: a model that .env names stays the default when it is not listed, and without one the first that is listed is it', async (t) => {
+  for (const [settings, want] of [[{ TEXT_MODEL: 'gpt-5.6-luna' }, ['gpt-5.6-luna', 'medium']], [{ TEXT_MODEL: 'my-own' }, ['my-own', 'default']], [{}, ['new-one', 'low']]]) {
+    const sb = sandbox(t); writeFileSync(sb.at('codex/models_cache.json'), JSON.stringify({ models: [codexModel('new-one'), codexModel('other')] })); const a = await serve(t, { sb, settings: { TEXT_PROVIDER: 'codex', ...settings } });
+    const { current, state } = (await get(a)).ai.text; assert.deepEqual([current.model, current.effort, state], [...want, 'ready']);
+  }
+});
+/** A server whose codex lists these models, and the .env it is started with. */
+async function withCodex(t, models, settings, more = {}) {
+  const sb = more.sb ?? sandbox(t), write = (...m) => writeFileSync(sb.at('codex/models_cache.json'), JSON.stringify({ models: m })); write(...models);
+  return { sb, write, a: await serve(t, { sb, settings, ...more }) };
+}
+const level = (...l) => ({ supported_reasoning_levels: l.map((effort) => ({ effort })), default_reasoning_level: l[0] }), CODEX = { TEXT_PROVIDER: 'codex' }, now = ({ state, current }) => [state, current?.model, current?.effort];
+test('codex: a list without a model for this app pauses what was picked, and the ones that came with the app do not come back', async (t) => {
+  for (const picks of [false, true]) {
+    const { write, a } = await withCodex(t, [codexModel('gpt-6-astra', level('medium')), codexModel('gpt-5.6-luna', level('high'))], CODEX), s = await a.addSet(); let want = now((await get(a)).ai.text);
+    if (picks) want = now((await save(a, { text: { mode: 'subscription', provider: 'codex', model: 'gpt-5.6-luna', effort: 'high' } })).body.ai.text); assert.equal(want[0], 'ready');
+    write(codexModel('gpt-6-astra', { visibility: 'hide' })); const { text } = (await again(a)).ai; assert.deepEqual([of(text, 'codex').models, now(text)], [[], ['unavailable', ...want.slice(1)]]);
+    assert.equal((await analyze(a, s)).status, 400); assert.equal(a.sb.cli().filter((r) => r.args[0] === 'exec').length, 0);
+  }
+});
+test('codex: a level that .env asks for is never swapped for another one: without it the text is paused', async (t) => {
+  for (const [settings, models, want] of [
+    [{ ...CODEX, TEXT_MODEL: 'gpt-6-astra', TEXT_EFFORT: 'ultra' }, [codexModel('gpt-6-astra', level('low'))], ['unavailable', 'gpt-6-astra', 'ultra']], [{ ...CODEX, TEXT_EFFORT: 'ultra' }, [codexModel('new-one', level('low'))], ['unavailable', 'new-one', 'ultra']],
+    [{ ...CODEX, TEXT_MODEL: 'gpt-6-astra' }, [codexModel('gpt-6-astra', level('low'))], ['ready', 'gpt-6-astra', 'low']], [{ ...CODEX, TEXT_MODEL: 'gpt-6-astra', TEXT_EFFORT: 'default' }, [codexModel('gpt-6-astra', level('low'))], ['ready', 'gpt-6-astra', 'default']],
+  ]) {
+    const { a } = await withCodex(t, models, settings), s = await a.addSet(); assert.deepEqual(now((await get(a)).ai.text), want); assert.equal((await analyze(a, s)).status, want[0] === 'ready' ? 202 : 400); await a.settle();
+  }
+  // Turned on in Settings it is the same: on, paused, and free to pick another one.
+  const { a } = await withCodex(t, [codexModel('gpt-6-astra', level('low'))], { TEXT_MODEL: 'gpt-6-astra', TEXT_EFFORT: 'ultra' }), r = await save(a, { text_subscriptions: { codex: true } }); assert.deepEqual([r.status, ...now(r.body.ai.text)], [200, 'unavailable', 'gpt-6-astra', 'ultra']);
+  assert.deepEqual(now((await save(a, { text: { mode: 'subscription', provider: 'codex', model: 'gpt-6-astra', effort: 'low' } })).body.ai.text), ['ready', 'gpt-6-astra', 'low']);
+});
+test('codex: a model only its own list has can be the one in .env, with a level of its own and nothing else to set', async (t) => {
+  for (const settings of [{ ...CODEX, TEXT_MODEL: 'new-one', TEXT_EFFORT: 'max' }, { ...G, TEXT_SUB_PROVIDER: 'codex', TEXT_MODE: 'subscription', TEXT_CODEX_MODEL: 'new-one', TEXT_CODEX_EFFORT: 'max' }]) {
+    const { write, a } = await withCodex(t, [codexModel('new-one')], settings), s = await a.addSet(); assert.deepEqual(now((await get(a)).ai.text), ['ready', 'new-one', 'max']); assert.equal((await analyze(a, s)).status, 202); await a.settle(); assert.deepEqual([lastRoute(a).model, lastRoute(a).effort, (await a.firstSet()).analysis_status], ['new-one', 'max', 'done']);
+    assert.ok(a.sb.cli().at(-1).args.includes('model_reasoning_effort="max"')); write(codexModel('new-one', level('low'))); assert.deepEqual(now((await again(a)).ai.text), ['unavailable', 'new-one', 'max']);
+    rmSync(a.sb.at('codex/models_cache.json')); assert.deepEqual(now((await again(a)).ai.text), ['unavailable', 'new-one', 'max']); // without a list nobody says that it has that level
+  }
+});
+test('phone: switching to codex takes a model and a level it has, when those in .env are not there', async (t) => {
+  for (const [models, want] of [[[codexModel('gpt-6-astra', level('low'))], ['gpt-6-astra', 'low']], [[codexModel('gpt-6-astra', level('ultra'))], ['gpt-6-astra', 'ultra']]]) {
+    const { a } = await withCodex(t, models, { ...G, TEXT_PROVIDER: 'gemini', TEXT_SUB_PROVIDER: 'codex', TEXT_CODEX_EFFORT: 'ultra' }); await a.addSet(); await a.ai.warm(); const p = phone({ fetch: a.send }); await until(() => p.run('loaded && !asking'));
+    await p.run("choose('text', 'provider', 'subscription:codex')"); const { current, state } = (await a.state()).ai.text; assert.deepEqual([state, current.provider, current.model, current.effort], ['ready', 'codex', ...want]);
+  }
+});
+test('codex: when there are more than fifty models, the ones .env names and the default stay, with what codex says they can do', async (t) => {
+  const many = (n, name) => Array.from({ length: n }, (_, i) => `${name}-${i}`), seen = (a) => get(a).then((r) => of(r.ai.text, 'codex')), levels = (s, id) => s.models.find((m) => m.id === id)?.efforts.join();
+  const full = await withCodex(t, [codexModel('new-one'), codexModel('new-two'), codexModel('gpt-6-astra', level('high'))], { ...CODEX, TEXT_MODEL: 'gpt-6-astra', TEXT_MODELS: many(48, 'mine').join() }), s = await seen(full.a), ids = s.models.map((m) => m.id);
+  assert.deepEqual([s.model, s.effort, ids.length, ids[0], levels(s, 'gpt-6-astra'), many(48, 'mine').every((id) => ids.includes(id)), ids.at(-1)], ['gpt-6-astra', 'high', 50, 'gpt-6-astra', 'default,high', true, 'new-one']); // room for one more, and no second
+  for (const settings of [{ ...CODEX, TEXT_MODELS: 'far-58' }, { ...CODEX, TEXT_MODEL: 'far-58' }]) { // at the end of a long list, where the default is too
+    const { a } = await withCodex(t, [...many(60, 'far').map((id) => codexModel(id)), codexModel('gpt-6-astra', level('high'))], settings), r = await seen(a); assert.deepEqual([r.model, r.models.length, levels(r, 'far-58')], [settings.TEXT_MODEL ?? 'gpt-6-astra', 50, 'default,low,max']);
+  }
+});
+test('codex: a level in the general settings waits for what codex lists, also when no CLI is named in .env', async (t) => {
+  for (const key of ['TEXT_EFFORT', 'AI_EFFORT', 'TEXT_SUB_EFFORT', 'AI_SUB_EFFORT']) for (const [model, state] of [[codexModel('gpt-6-astra', level('low', 'minimal')), 'ready'], [codexModel('new-one', level('low', 'minimal')), 'ready'], [codexModel('gpt-6-astra', level('low')), 'unavailable']]) {
+    const { a } = await withCodex(t, [model], { [key]: 'minimal' }), s = await a.addSet(), r = await save(a, { text_subscriptions: { codex: true } }); assert.deepEqual([r.status, ...now(r.body.ai.text)], [200, state, model.slug, 'minimal'], key);
+    assert.equal((await analyze(a, s)).status, state === 'ready' ? 202 : 400); await a.settle(); assert.deepEqual(a.sb.cli().filter((x) => x.args[0] === 'exec').map((x) => x.args.includes('model_reasoning_effort="minimal"')), state === 'ready' ? [true] : []);
+  }
 });

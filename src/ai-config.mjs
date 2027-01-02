@@ -8,7 +8,7 @@
 /** The levels one model really has, checked model by model. "default" sends none, so the provider decides. usual: the one used until another is picked. */
 const levels = (list, usual = 'default') => ({ efforts: ['default', ...list.split(' ').filter(Boolean)], usual });
 /** Every level there is on any provider, in order. TEXT_CUSTOM_EFFORTS picks from these. */
-const LEVELS = ['default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+export const LEVELS = ['default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 /** For a model that has no such setting, or whose name says it. */
 const NONE = { efforts: [], usual: '' };
 const TO_XHIGH = levels('low medium high xhigh'), TO_MAX = levels('low medium high xhigh max');
@@ -22,7 +22,10 @@ const HTTP = {
   // No default model: only the person running the server knows what it serves.
   'openai-compatible': { label: 'OpenAI-compatible / local server',detect: 'AI_BASE_URL', models: {} },
 };
-/** Programs on this machine, signed in to a subscription. What agy offers is asked of agy itself (probe.mjs), with the level in the name. */
+/**
+ * Programs on this machine, signed in to a subscription. What agy offers is asked of agy itself (probe.mjs), with the level in the name. What codex offers is in a list
+ * it keeps itself (cli-text.mjs); the ones here are for when there is none.
+ */
 const CLI = {
   agy: { label: 'Antigravity CLI', models: { 'Gemini Neon (Medium)': NONE } },
   claude: { label: 'Claude CLI', models: { sonnet: { ...TO_MAX, usual: 'high' }, opus: { ...TO_MAX, usual: 'high' }, haiku: NONE } },
@@ -73,7 +76,7 @@ const list = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
 /** What one model can do: { id, label, efforts, defaultEffort, source }. No efforts: it has no such setting, or its name says it. source: 'builtin', 'env', 'settings' or 'live'. */
 export const capability = (id, source, { efforts, usual } = NONE) => ({ id, label: id, efforts, defaultEffort: usual, source });
 /** To a program, a name that starts with a dash would be an option. */
-const isName = (m, forProgram = true) => m.length <= 120 && !/\p{Cc}/u.test(m) && !(forProgram && m.startsWith('-'));
+export const isName = (m, forProgram = true) => m.length <= 120 && !/\p{Cc}/u.test(m) && !(forProgram && m.startsWith('-'));
 /**
  * True for a model name that Settings may not add to this API. It comes from a request, so it is held to more than a name in .env: no spaces, and nothing
  * that could mean something in an address. Google's goes into the path of one and has to be a single plain part of it; the others take "maker/model" and "model:tag".
@@ -86,6 +89,16 @@ export function badApiModelName(provider, m) {
 export function withAdded(source, ids) {
   const more = ids.filter((id) => !source.models.some((m) => m.id === id)).map((id) => capability(id, 'settings', source.custom));
   return { ...source, models: [...source.models, ...more].slice(0, MAX_MODELS) };
+}
+/**
+ * A CLI for the text with the models it listed itself, which know better than this file what there is and which levels it has. One that .env names stays on offer
+ * even when it is not listed, and a level that .env names stays the one in use even when the model does not have it: then the text is paused, because nobody gets
+ * another one unasked. The same goes for a list with nothing in it.
+ */
+export function withListed(source, listed) {
+  const rank = ({ id }) => (id === source.model ? 2 : source.named.includes(id) ? 1 : 0), unlisted = source.models.filter((m) => source.named.includes(m.id) && !listed.some((l) => l.id === m.id));
+  const models = [...listed, ...unlisted].sort((x, y) => rank(y) - rank(x)).slice(0, MAX_MODELS), [first] = models; // sorted first, so that only what nobody asked for is cut off
+  return first ? { ...source, models, model: first.id, effort: source.askedEffort || first.defaultEffort } : { ...source, models };
 }
 /** The models on offer: `named` from .env, then the app's own. `where` is the setting to look at when one is no good. custom: what a model nobody here knows can do. */
 function offer(provider, named, own, where, custom = CUSTOM[provider]) {
@@ -100,7 +113,7 @@ function offer(provider, named, own, where, custom = CUSTOM[provider]) {
 /**
  * { text, image, secrets }. A layer is { state: 'ready' | 'disabled' | 'invalid', error, start, wants, sources, apis }. state is what .env alone makes of it.
  * start: { mode, provider }, the source used until one is picked, or null. wants: the mode .env insists on, or ''. A source: { mode, provider, label, billing, optIn, model, effort, models, ... };
- * custom, on a text one: what a model that nobody here knows can do there.
+ * custom, on a text one: what a model that nobody here knows can do there. named, askedEffort: the models and the level .env itself asks for.
  * one with an `error` is a CLI that cannot be switched on until its settings are put right. apis: every API the layer could use, set up or not (see withApis).
  */
 export function readAi(env = process.env) {
@@ -182,13 +195,14 @@ export function readAi(env = process.env) {
      */
     function withModels(source, general, shared = false) {
       const { provider } = source, table = TABLE[provider].models, own = (k) => either(`${NAME[provider]}_${k}`), fits = (m) => !shared || suits(provider, m), where = `TEXT_MODEL, TEXT_SUB_MODEL or TEXT_${NAME[provider]}_MODEL (or its list)`;
-      const model = own('MODEL') || [general('MODEL')].filter(fits)[0] || Object.keys(table)[0], more = own('MODELS') ? list(own('MODELS')) : list(general('MODELS')).filter(fits);
+      const askedModel = own('MODEL') || [general('MODEL')].filter(fits)[0], model = askedModel || Object.keys(table)[0], more = own('MODELS') ? list(own('MODELS')) : list(general('MODELS')).filter(fits);
       if (!model) throw new Bad('AI_BASE_URL needs a model name. Set TEXT_MODEL in .env (or TEXT_COMPATIBLE_MODEL next to another API) to a vision model your server offers.');
       const custom = (provider === 'agy' ? NONE : customLevels(`${NAME[provider]}_CUSTOM_EFFORTS`) ?? forCustom) ?? CUSTOM[provider], models = offer(provider, [model, ...more], table, where, custom), [first] = models;
-      const has = (x) => (first.efforts.length ? first.efforts.includes(x) : !x); let effort = (own('EFFORT') || general('EFFORT')).toLowerCase() || first.defaultEffort;
-      if (shared && !own('EFFORT') && !has(effort)) effort = first.defaultEffort;
-      if (!has(effort)) throw new Bad(`TEXT_EFFORT, TEXT_SUB_EFFORT or TEXT_${NAME[provider]}_EFFORT in .env is not a level its model has. ${first.efforts.length ? `Use one of: ${first.efforts.join(', ')}. TEXT_CUSTOM_EFFORTS says which ones a model of your own has.` : 'That model has none, so leave it blank.'}`);
-      return { ...source, model: first.id, effort, models, custom };
+      const meant = !shared || !!own('EFFORT'); let askedEffort = (own('EFFORT') || general('EFFORT')).toLowerCase();
+      // codex may list the model itself, with other levels than are known here. So one that exists at all is judged once that list is there (ai.mjs).
+      const levelsHere = provider === 'codex' ? LEVELS : first.efforts, fine = !askedEffort || levelsHere.includes(askedEffort);
+      if (!fine && !meant) askedEffort = ''; else if (!fine) throw new Bad(`TEXT_EFFORT, TEXT_SUB_EFFORT or TEXT_${NAME[provider]}_EFFORT in .env is not a level its model has. ${levelsHere.length ? `Use one of: ${levelsHere.join(', ')}. TEXT_CUSTOM_EFFORTS says which ones a model of your own has.` : 'That model has none, so leave it blank.'}`);
+      return { ...source, model: first.id, effort: askedEffort || first.defaultEffort, askedEffort, models, custom, named: [askedModel, ...more] };
     }
     const sources = [
       ...apis.map((p, i) => withModels(http(p), (k) => (i ? '' : either(k)))),

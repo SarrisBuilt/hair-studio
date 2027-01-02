@@ -1,6 +1,6 @@
 FROM node:24-slim
 WORKDIR /app
-COPY package.json ./
+COPY package.json LICENSE ./
 COPY src/ ./src/
 COPY public/ ./public/
 # Readable for the node user, whatever the umask of the machine this was cloned on.

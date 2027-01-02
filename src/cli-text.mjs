@@ -2,6 +2,7 @@
 // its sign-in are checked before anything is sent, and a tool that starts anyway ends the run.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { LEVELS, capability, isName } from './ai-config.mjs';
 import { CLI_TIMEOUT_MS, CliError, REPORT_TIMEOUT_MS, checkFlags, ended, event, homeOf, plain, readRegular, report, runJob } from './cli-exec.mjs';
 import { EXT } from './files.mjs';
 
@@ -16,7 +17,7 @@ async function claudeReady(run, { bin }) {
   await checkFlags(run, bin, ['--help'], CLAUDE_FLAGS);
   const { out, code } = await report(run, ['auth', 'status', '--json']);
   let who = null; try { who = JSON.parse(out); } catch { /* checked below */ }
-  if (who?.loggedIn !== true || who.authMethod !== 'claude.ai' || typeof who.subscriptionType !== 'string' || !who.subscriptionType) throw new CliError('auth', `auth status, exit ${code}: loggedIn ${who?.loggedIn === true}, authMethod ${plain(who?.authMethod)}`);
+  if (code !== 0 || who?.loggedIn !== true || who.authMethod !== 'claude.ai' || typeof who.subscriptionType !== 'string' || !who.subscriptionType) throw new CliError('auth', `auth status, exit ${code}: loggedIn ${who?.loggedIn === true}, authMethod ${plain(who?.authMethod)}`);
   return run;
 }
 async function claude(run, { model, effort, prompt, images, schema }) {
@@ -53,6 +54,7 @@ const TOOLS_OFF = ['shell_tool', 'unified_exec', 'apps', 'browser_use', 'compute
 /** Left on a sign-in token when a job has used all of its time: room for the clock, for ending the program and for a slow start. */
 const TOKEN_MARGIN_MS = 5 * 60_000;
 const isObject = (o) => typeof o === 'object' && o !== null && !Array.isArray(o);
+const codexHome = (env) => env.CODEX_HOME || path.join(homeOf(env), '.codex');
 /** When a sign-in token runs out, in ms, or null when it is not a well-formed token that says so. */
 function expiry(token) {
   try {
@@ -69,7 +71,7 @@ function expiry(token) {
  * happens to the original afterwards changes nothing. lastsMs: how long the job may take at most. Returns the folder.
  */
 export function snapshotCodexHome(env, jobDir, lastsMs) {
-  const file = path.join(env.CODEX_HOME || path.join(homeOf(env), '.codex'), 'auth.json'), no = (why) => new CliError('auth', `auth.json: ${why}`);
+  const file = path.join(codexHome(env), 'auth.json'), no = (why) => new CliError('auth', `auth.json: ${why}`);
   // Windows has neither owners nor modes like these: there the user's own profile folder is what keeps others out.
   const bytes = readRegular(file, 'auth.json', (st) => { if (process.getuid && Number(st.uid) !== process.getuid()) throw no('belongs to somebody else'); if (process.getuid && (Number(st.mode) & 0o077) !== 0) throw no('others can read it; run chmod 600 on it'); });
   if (!bytes) throw no('there is none; run codex login');
@@ -81,7 +83,22 @@ export function snapshotCodexHome(env, jobDir, lastsMs) {
   const home = path.join(jobDir, 'codex-home'); mkdirSync(home, { mode: 0o700 }); writeFileSync(path.join(home, 'auth.json'), bytes, { mode: 0o600 });
   return home;
 }
-/** The same for codex, which from there on runs in a home of its own. */
+/**
+ * The models codex itself last wrote down for the account, with the levels each one has. An empty list is an answer too: none of them is for
+ * this app. null: there is no such list, or it is not in the expected shape.
+ */
+export function codexModels(env) {
+  try {
+    const { models } = JSON.parse(readRegular(path.join(codexHome(env), 'models_cache.json'), 'models_cache.json')), found = models
+      .filter((m) => m.visibility === 'list' && typeof m.slug === 'string' && m.slug && isName(m.slug) && (m.input_modalities ?? ['image']).includes('image')) // it has to see the photos
+      .map((m) => {
+        const has = LEVELS.filter((x) => x !== 'default' && m.supported_reasoning_levels.some((l) => l.effort === x));
+        return capability(m.slug, 'live', has.length ? { efforts: ['default', ...has], usual: has.includes(m.default_reasoning_level) ? m.default_reasoning_level : 'default' } : undefined);
+      });
+    return new Set(found.map((m) => m.id)).size === found.length ? found : null;
+  } catch { return null; }
+}
+/** The same as claudeReady for codex, which from there on runs in a home of its own. */
 async function codexReady(start, { bin, env, jobDir, timeoutMs }) {
   const set = { CODEX_HOME: snapshotCodexHome(env, jobDir, timeoutMs + 2 * REPORT_TIMEOUT_MS) }, run = (o) => start({ set, ...o }); // the same copy for every step below
   await checkFlags(run, bin, ['exec', '--help'], CODEX_FLAGS);

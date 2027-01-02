@@ -11,7 +11,7 @@
   --accent-ink: #081709;
   --ok: #92e393;
 
-  --display: 'Bebas Neue', Impact, 'Arial Narrow', sans-serif;
+  --display: 'Inter', system-ui, -apple-system, sans-serif;
   --body: 'Inter', system-ui, -apple-system, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, monospace;
 
@@ -141,8 +141,8 @@ code {
 .title {
   max-width: 20ch;
   margin-top: 14px;
-  font: 400 clamp(2.5rem, 5.4vw, 4.25rem)/.98 var(--display);
-  letter-spacing: .01em;
+  font: 700 clamp(1.875rem, 4vw, 3rem)/1.1 var(--display);
+  letter-spacing: -.025em;
   text-wrap: balance;
 }
 
@@ -218,8 +218,8 @@ code {
   min-height: 44px;
   margin-right: auto;
   color: var(--ink);
-  font: 400 1.5rem/1 var(--display);
-  letter-spacing: .04em;
+  font: 700 1.125rem/1 var(--display);
+  letter-spacing: -.01em;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -284,8 +284,8 @@ code {
 
 .hero h1 {
   margin-top: 18px;
-  font: 400 clamp(3.25rem, 15.5vw, 7rem)/.92 var(--display);
-  letter-spacing: .005em;
+  font: 700 clamp(2.5rem, 10.5vw, 4.75rem)/1.02 var(--display);
+  letter-spacing: -.035em;
   text-wrap: balance;
 }
 
@@ -597,8 +597,8 @@ code {
 .chair-card h2 {
   padding-bottom: 12px;
   border-bottom: 1px solid var(--accent-ink);
-  font: 400 1.5rem/1.05 var(--display);
-  letter-spacing: .02em;
+  font: 700 1.25rem/1.2 var(--display);
+  letter-spacing: -.01em;
 }
 
 .chair-card dt {
@@ -1034,7 +1034,7 @@ code {
     gap: 48px clamp(48px, 6vw, 88px);
   }
   .hero-intro { padding-top: 24px; }
-  .hero h1 { font-size: clamp(4.75rem, 8.4vw, 7.75rem); }
+  .hero h1 { font-size: clamp(3.25rem, 5.4vw, 4.75rem); }
   .proof { grid-area: 2 / 1; align-self: start; }
 
   /* Sized from viewport height so the whole portrait fits on a laptop screen. */
@@ -1052,7 +1052,6 @@ code {
 
   .pricing-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 64px; margin-top: 52px; }
   .quick-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 64px; }
-  .quick-head .title { font-size: clamp(2.75rem, 4.4vw, 3.75rem); }
   .privacy-grid { gap: 48px; }
 }
 

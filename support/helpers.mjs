@@ -64,6 +64,8 @@ export const LEAKS = { GEMINI_API_KEY: 'leak-1-gemini', GOOGLE_API_KEY: 'leak-2-
 export const jwt = (claims, header = '{"alg":"RS256","typ":"JWT"}') => [header, claims, 'signature'].map((s) => Buffer.from(s).toString('base64url')).join('.');
 /** What codex keeps for a ChatGPT sign-in, with a token that lasts for `hours`. */
 export const codexAuth = (more = {}, hours = 48) => JSON.stringify({ auth_mode: 'chatgpt', OPENAI_API_KEY: null, tokens: { access_token: jwt(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + hours * 3600 })), refresh_token: 'r' }, ...more });
+/** One model the way codex keeps it in models_cache.json. */
+export const codexModel = (slug, more = {}) => ({ slug, visibility: 'list', supported_reasoning_levels: ['max', 'low', 'odd'].map((effort) => ({ effort })), default_reasoning_level: 'low', input_modalities: ['text', 'image'], ...more });
 /** The 15 Gemini models agy lists on a Team plan, next to two it may not use here. */
 export const AGY_MODELS = [...['Neon', 'Helium', 'Hydrogen'].flatMap((m) => ['Low', 'Medium', 'High', 'XHigh'].map((e) => [m, e])), ...['Low', 'Medium', 'High'].map((e) => ['Carbon', e])].map(([m, e]) => ({ modelId: `gemini-${m}-${e}`.toLowerCase(), name: `Gemini ${m} (${e})` }));
 export const OTHER_MODELS = [{ modelId: 'claude-x', name: 'Other maker' }, { modelId: 'gemini-neon-orchestrator', name: 'Gemini Neon Orchestrator' }];

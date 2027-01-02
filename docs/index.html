@@ -15,7 +15,7 @@
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&amp;family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
 <link rel="stylesheet" href="./styles.css">
 <noscript><style>.panel[hidden]{display:block!important}.tabs,.copy,.card-toggle{display:none!important}</style></noscript>
 <script type="module" src="./app.js"></script>
@@ -200,7 +200,7 @@
         <img src="./images/ui-strip.jpg" width="2560" height="1440" loading="lazy" alt="Three Hair Studio phone screens. First, the Try On page with men's and women's catalogs, hairline and beard options, Standard and Pro quality, and AI picks. Second, a Textured French Crop with a before and after slider and one-tap changes. Third, the barber card with a script to read at the chair.">
         <figcaption>Hair Studio's mobile interface, with synthetic portraits. <a href="./images/ui-strip.jpg">Open full size</a></figcaption>
       </figure>
-      <p class="footnote">Version 1 generates still pictures only. Video is out of scope for v1.</p>
+      <p class="footnote">Still pictures only; video clips are not included.</p>
     </div>
   </section>
 
@@ -225,11 +225,11 @@
             </tbody>
           </table>
           <p class="footnote">A cut with a side view is two pictures. Tweaks render new pictures in the same quality tier.</p>
-          <p class="footnote">You choose who does the work in Settings, in two independent parts. <strong>Analysis &amp; notes</strong> runs on any of seven providers, with a model and, where the model has one, an effort level. <strong>Nano Banana images</strong> run on the Antigravity CLI or the Gemini API, because only Google offers those models.</p>
+          <p class="footnote">You choose who does the work in Settings, in two independent parts. <strong>Analysis &amp; notes</strong> runs on any of seven providers, with a model, an effort level, and a Custom API model ID field to add or remove HTTP API models without restarting. <strong>Nano Banana images</strong> run on the Antigravity CLI or the Gemini API, because only Google offers those models.</p>
           <p class="footnote">The three subscription CLIs (Antigravity CLI, Claude CLI and Codex CLI) each have an on/off switch, off until you turn it on. The four API and local server options (Anthropic, OpenAI, Gemini and OpenAI-compatible) are always listed too. One that is not set, or that <code>.env</code> leaves out, is greyed out in the menu, with a note on what to change. A subscription never falls back to an API key.</p>
           <p class="footnote">Subscription CLIs need Hair Studio on local Node, not Docker. That runs natively on <strong>Windows (no WSL required), macOS, and Linux</strong>.</p>
           <figure class="shot shot-tall">
-            <img src="./images/settings-ui.png" width="1280" height="2950" loading="lazy" alt="The AI provider settings in Hair Studio. Under Analysis and notes, the Antigravity, Claude and Codex CLIs are all connected, and only Claude is switched on. Anthropic API and Gemini API are configured, OpenAI API is excluded by a setting, and OpenAI-compatible / local server is not set, each with a note. Claude CLI is the active provider, with a model and an effort level. Under Nano Banana images, the Antigravity CLI is connected but off, and Gemini API is the active image source with its own model.">
+            <img src="./images/settings-ui.png" loading="lazy" alt="The AI provider settings in Hair Studio. Under Analysis and notes, the Antigravity, Claude and Codex CLIs are connected with Claude switched on, Anthropic API and Gemini API are configured, OpenAI API is excluded, and OpenAI-compatible / local server is not set. Anthropic API is the active text provider with model, effort, and the Add a model by its ID field. Under Nano Banana images, Antigravity CLI is off and Gemini API is the active image source.">
             <figcaption>The AI provider settings. <a href="./images/settings-ui.png">Open full size</a></figcaption>
           </figure>
         </div>

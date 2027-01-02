@@ -2,7 +2,7 @@
 // that comes before a question is made, and no question is ever asked, so looking uses nothing up. Neither what comes out
 // nor what goes to the log holds an account, an address, a path or a word the program wrote.
 import { CliError, UNKNOWN_SHIM, plain } from './cli-exec.mjs';
-import { checkCli } from './cli-text.mjs';
+import { checkCli, codexModels } from './cli-text.mjs';
 import { redact } from './errors.mjs';
 
 /** How long a look counts, and how long one may take. */
@@ -24,18 +24,18 @@ const WHY = {
 /** sources: { provider: a source from readAi that can be started }. agy: from createAgy, or null. */
 export function createProbes({ sources, agy, dataDir, env, timeoutMs, secrets, log = () => {}, now = Date.now }) {
   const seen = new Map(), going = new Map();
-  /** { connected, models, message, at }. models: what agy lists, null for the others. */
+  /** { connected, models, message, error, at }. error: what a job that needs the program fails with, for the server only. models: the names agy lists, or codex's own list as capabilities; null when there is none. */
   async function look(provider) {
     const signal = AbortSignal.timeout(LIMIT_MS), source = sources[provider];
     try {
       if (!source) throw new CliError('config');
-      const models = provider === 'agy' ? await agy.look(signal) : await checkCli({ source, dataDir, env, timeoutMs, signal }).then(() => null);
-      return { connected: true, models, message: null, at: now() };
+      const models = provider === 'agy' ? await agy.look(signal) : await checkCli({ source, dataDir, env, timeoutMs, signal }).then(() => (provider === 'codex' ? codexModels(env) : null));
+      return { connected: true, models, message: null, error: null, at: now() };
     } catch (e) {
       const code = e.code === 'stopped' ? 'timeout' : e.detail === UNKNOWN_SHIM ? 'shim' : e.code;
       // Only for these does the code alone not say what to do.
       log(redact(`${provider} cannot be used: ${plain(code ?? 'error')}${e instanceof CliError && ['tier', 'flags', 'gate', 'jobs'].includes(code) ? ` (${e.detail})` : ''}`, secrets));
-      return { connected: false, models: null, message: Object.hasOwn(WHY, code ?? '') ? WHY[code] : 'Could not be checked. The server log says why.', at: now() };
+      return { connected: false, models: null, message: Object.hasOwn(WHY, code ?? '') ? WHY[code] : 'Could not be checked. The server log says why.', error: code === 'timeout' ? new CliError('timeout') : e, at: now() };
     }
   }
   /** Looks again unless the last look is still fresh. Looks at the same moment are one. */
